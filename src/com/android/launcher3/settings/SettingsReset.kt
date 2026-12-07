@@ -18,6 +18,7 @@ internal fun resetDockSettings(context: Context) {
     applyLauncherSetting(
         context,
         LauncherPrefs.HOTSEAT_ENABLED.to(true),
+        LauncherPrefs.HOTSEAT_APP_SUGGESTIONS.to(true),
         LauncherPrefs.HOTSEAT_ROWS.to(1),
         LauncherPrefs.DOCK_PAGES.to(1),
         LauncherPrefs.HOTSEAT_BOTTOM_FACTOR.to(1.0f),
@@ -73,6 +74,7 @@ internal fun resetLayoutSettings(context: Context, kind: LayoutSettingsKind) {
         LayoutSettingsKind.Drawer -> applyLauncherSetting(
             context,
             LauncherPrefs.DRAWER_COLUMNS.to(-1),
+            LauncherPrefs.DRAWER_APP_SUGGESTIONS.to(true),
         )
         LayoutSettingsKind.Folder -> applyLauncherSetting(
             context,

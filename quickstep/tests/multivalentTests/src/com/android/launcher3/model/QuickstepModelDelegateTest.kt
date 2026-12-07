@@ -19,20 +19,30 @@ import android.app.prediction.AppPredictor
 import android.app.prediction.AppTarget
 import android.app.prediction.AppTargetEvent
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.android.launcher3.ConstantItem
+import com.android.launcher3.LauncherPrefs
+import com.android.launcher3.LauncherPrefs.Companion.DRAWER_APP_SUGGESTIONS
+import com.android.launcher3.LauncherPrefs.Companion.HOTSEAT_APP_SUGGESTIONS
 import com.android.launcher3.LauncherSettings.Favorites.CONTAINER_ALL_APPS_PREDICTION
 import com.android.launcher3.LauncherSettings.Favorites.CONTAINER_HOTSEAT_PREDICTION
 import com.android.launcher3.LauncherSettings.Favorites.CONTAINER_WALLPAPERS
+import com.android.launcher3.model.data.ItemInfo
+import com.android.launcher3.model.data.PredictedContainerInfo
+import com.android.launcher3.util.IntSparseArrayMap
 import com.android.launcher3.util.SandboxApplication
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mock
+import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoMoreInteractions
+import org.mockito.Mockito.`when`
 import org.mockito.junit.MockitoJUnit
 
 /** Unit tests for [QuickstepModelDelegate]. */
@@ -122,5 +132,43 @@ class QuickstepModelDelegateTest {
         verify(allAppsPredictor, never()).destroy()
         verify(hotseatPredictor, never()).destroy()
         assertSame(underTest.mHotseatPredictionState.predictor, hotseatPredictor)
+    }
+
+    @Test
+    fun drawerSuggestionsDisabled_loadsOnlyHotseatCache() {
+        val numHotseatIcons = context.appComponent.idp.numDatabaseHotseatIcons
+        val hotseatState = underTest.mHotseatPredictionState
+        `when`(itemParserFactory.newParser(numHotseatIcons, hotseatState))
+            .thenReturn(mock(PredictedItemFactory::class.java))
+
+        assertDisabledSuggestionsAreEmpty(DRAWER_APP_SUGGESTIONS, CONTAINER_ALL_APPS_PREDICTION)
+
+        verify(itemParserFactory).newParser(numHotseatIcons, hotseatState)
+        verifyNoMoreInteractions(itemParserFactory)
+    }
+
+    @Test
+    fun hotseatSuggestionsDisabled_loadsOnlyDrawerCache() {
+        val numAllAppsColumns = context.appComponent.idp.numDatabaseAllAppsColumns
+        val drawerState = underTest.mAllPredictionAppsState
+        `when`(itemParserFactory.newParser(numAllAppsColumns, drawerState))
+            .thenReturn(mock(PredictedItemFactory::class.java))
+
+        assertDisabledSuggestionsAreEmpty(HOTSEAT_APP_SUGGESTIONS, CONTAINER_HOTSEAT_PREDICTION)
+
+        verify(itemParserFactory).newParser(numAllAppsColumns, drawerState)
+        verifyNoMoreInteractions(itemParserFactory)
+    }
+
+    private fun assertDisabledSuggestionsAreEmpty(setting: ConstantItem<Boolean>, containerId: Int) {
+        val prefs = LauncherPrefs.get(context)
+        prefs.putSync(setting.to(false))
+        try {
+            val items = IntSparseArrayMap<ItemInfo>()
+            underTest.loadAndAddExtraModelItems(items)
+            assertTrue((items[containerId] as PredictedContainerInfo).getContents().isEmpty())
+        } finally {
+            prefs.removeSync(setting)
+        }
     }
 }

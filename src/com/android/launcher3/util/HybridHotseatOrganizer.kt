@@ -130,6 +130,11 @@ class HybridHotseatOrganizer(
             return
         }
 
+        if (predictedItems.isEmpty()) {
+            clearPredictedIcons()
+            return
+        }
+
         val profile = activity.getDeviceProfile()
         val hotseatCount = profile.getHotseatProfile().numShownIcons * profile.numHotseatRows
         val startRank = hotseat.pagedView.nextPage.coerceAtLeast(0) * hotseatCount
@@ -162,6 +167,19 @@ class HybridHotseatOrganizer(
         }
         bindItems(newItems, animate)
 
+        pauseFlags = pauseFlags and FLAG_FILL_IN_PROGRESS.inv()
+    }
+
+    private fun clearPredictedIcons() {
+        pauseFlags = pauseFlags or FLAG_FILL_IN_PROGRESS
+        for (page in hotseat.pageLayouts) {
+            val children = page.shortcutsAndWidgets
+            for (index in children.childCount - 1 downTo 0) {
+                val child = children.getChildAt(index)
+                if (isPredictedIcon(child)) page.removeView(child)
+            }
+        }
+        removeOutlineDrawings()
         pauseFlags = pauseFlags and FLAG_FILL_IN_PROGRESS.inv()
     }
 

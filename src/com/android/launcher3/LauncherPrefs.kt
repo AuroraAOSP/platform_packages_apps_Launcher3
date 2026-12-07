@@ -376,6 +376,9 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
         val HOTSEAT_ENABLED = backedUpItem("pref_show_hotseat", true)
 
         @JvmField
+        val HOTSEAT_APP_SUGGESTIONS = backedUpItem("pref_hotseat_app_suggestions", true)
+
+        @JvmField
         val HOTSEAT_MODE = backedUpItem("hotseat_mode", "lawnchair")
 
         @JvmField
@@ -447,6 +450,9 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
 
         @JvmField
         val DRAWER_COLUMNS = backedUpItem("pref_drawer_columns", -1)
+
+        @JvmField
+        val DRAWER_APP_SUGGESTIONS = backedUpItem("pref_drawer_app_suggestions", true)
 
         @JvmField
         val DRAWER_COLUMNS_UNFOLDED = backedUpItem("pref_drawer_columns_unfolded", -1)

@@ -28,6 +28,7 @@
 
     <string name="dock_settings">Dock</string>
     <string name="drawer_settings">App drawer</string>
+    <string name="show_app_suggestions">Show app suggestions</string>
     <string name="drawer_layout_settings">App drawer layout</string>
     <string name="folder_settings">Folders</string>
     <string name="dock_rows">Dock rows</string>

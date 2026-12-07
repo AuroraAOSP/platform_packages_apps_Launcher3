@@ -117,6 +117,7 @@ fun LayoutSettingsContent(
                     )
                 }
                 LayoutSettingsKind.Drawer -> {
+                    AppSuggestionsPreference(LauncherPrefs.DRAWER_APP_SUGGESTIONS)
                     LayoutSlider(
                         title = R.string.grid_columns,
                         value = firstValue,

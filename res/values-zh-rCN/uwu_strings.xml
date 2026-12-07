@@ -17,6 +17,7 @@
     <string name="icon_size_percent_title">%1$s（%2$d%%）</string>
     <string name="dock_settings">Dock</string>
     <string name="drawer_settings">应用抽屉</string>
+    <string name="show_app_suggestions">显示应用建议</string>
     <string name="drawer_layout_settings">应用抽屉布局</string>
     <string name="folder_settings">文件夹</string>
     <string name="grid_columns">列数</string>

@@ -19,6 +19,8 @@ import static android.text.format.DateUtils.DAY_IN_MILLIS;
 import static android.text.format.DateUtils.formatElapsedTime;
 
 import static com.android.launcher3.EncryptionType.ENCRYPTED;
+import static com.android.launcher3.LauncherPrefs.DRAWER_APP_SUGGESTIONS;
+import static com.android.launcher3.LauncherPrefs.HOTSEAT_APP_SUGGESTIONS;
 import static com.android.launcher3.LauncherPrefs.nonRestorableItem;
 import static com.android.launcher3.LauncherSettings.Favorites.CONTAINER_ALL_APPS_PREDICTION;
 import static com.android.launcher3.LauncherSettings.Favorites.CONTAINER_HOTSEAT_PREDICTION;
@@ -42,6 +44,8 @@ import androidx.annotation.WorkerThread;
 
 import com.android.launcher3.ConstantItem;
 import com.android.launcher3.InvariantDeviceProfile;
+import com.android.launcher3.LauncherModel;
+import com.android.launcher3.LauncherPrefChangeListener;
 import com.android.launcher3.LauncherPrefs;
 import com.android.launcher3.dagger.ApplicationContext;
 import com.android.launcher3.logger.LauncherAtom;
@@ -57,6 +61,8 @@ import com.android.quickstep.logging.SettingsChangeLogger;
 import com.android.quickstep.logging.StatsLogCompatManager;
 import com.android.quickstep.util.ContextualSearchStateManager;
 import com.android.systemui.shared.system.SysUiStatsLog;
+
+import java.util.List;
 
 import javax.inject.Inject;
 import javax.inject.Named;
@@ -84,6 +90,8 @@ public class QuickstepModelDelegate extends ModelDelegate {
     private final AppEventProducer mAppEventProducer;
 
     private final StatsManager mStatsManager;
+    private final LauncherPrefChangeListener mSuggestionSettingsListener =
+            this::onSuggestionSettingChanged;
 
     protected boolean mActive = true;
 
@@ -108,6 +116,41 @@ public class QuickstepModelDelegate extends ModelDelegate {
     }
 
     @Override
+    public void init(LauncherModel model, AllAppsList appsList, BgDataModel dataModel) {
+        super.init(model, appsList, dataModel);
+        LauncherPrefs.get(mContext).addListener(mSuggestionSettingsListener,
+                DRAWER_APP_SUGGESTIONS, HOTSEAT_APP_SUGGESTIONS);
+    }
+
+    private void onSuggestionSettingChanged(String key) {
+        if (DRAWER_APP_SUGGESTIONS.getSharedPrefKey().equals(key)) {
+            MODEL_EXECUTOR.execute(() -> updateSuggestionState(mAllPredictionAppsState));
+        } else if (HOTSEAT_APP_SUGGESTIONS.getSharedPrefKey().equals(key)) {
+            MODEL_EXECUTOR.execute(() -> updateSuggestionState(mHotseatPredictionState));
+        }
+    }
+
+    @WorkerThread
+    private void updateSuggestionState(PredictorState state) {
+        if (!mActive || !mModel.isModelLoaded()) {
+            return;
+        }
+        if (!areSuggestionsEnabled(state)) {
+            state.destroyPredictor();
+            mModel.enqueueModelUpdateTask(new PredictionUpdateTask(state, List.of()));
+        } else if (state == mAllPredictionAppsState) {
+            registerAllAppsPredictor();
+        } else {
+            registerHotseatPredictor(mContext);
+        }
+    }
+
+    private boolean areSuggestionsEnabled(PredictorState state) {
+        return LauncherPrefs.get(mContext).get(state == mAllPredictionAppsState
+                ? DRAWER_APP_SUGGESTIONS : HOTSEAT_APP_SUGGESTIONS);
+    }
+
+    @Override
     public void loadAndAddExtraModelItems(@NonNull IntSparseArrayMap<ItemInfo> outLoadedItems) {
         loadAndBindPredictedItems(
                 mIDP.numDatabaseHotseatIcons, mHotseatPredictionState, outLoadedItems);
@@ -118,10 +161,10 @@ public class QuickstepModelDelegate extends ModelDelegate {
     @WorkerThread
     private void loadAndBindPredictedItems(int numColumns,
             @NonNull PredictorState state, @NonNull IntSparseArrayMap<ItemInfo> outLoadedItems) {
-        PredictedItemFactory parser = mItemParserFactory.newParser(numColumns, state);
-        PredictedContainerInfo fci = new PredictedContainerInfo(state.containerId,
-                state.storage.read(mContext, parser));
-        outLoadedItems.put(state.containerId, fci);
+        List<ItemInfo> items = areSuggestionsEnabled(state)
+                ? state.storage.read(mContext, mItemParserFactory.newParser(numColumns, state))
+                : List.of();
+        outLoadedItems.put(state.containerId, new PredictedContainerInfo(state.containerId, items));
     }
 
     @WorkerThread
@@ -242,6 +285,8 @@ public class QuickstepModelDelegate extends ModelDelegate {
     public void destroy() {
         super.destroy();
         mActive = false;
+        LauncherPrefs.get(mContext).removeListener(mSuggestionSettingsListener,
+                DRAWER_APP_SUGGESTIONS, HOTSEAT_APP_SUGGESTIONS);
         StatsLogCompatManager.LOGS_CONSUMER.remove(mAppEventProducer);
         if (mStatsManager != null) {
             try {
@@ -265,6 +310,14 @@ public class QuickstepModelDelegate extends ModelDelegate {
             return;
         }
 
+        registerAllAppsPredictor();
+        registerHotseatPredictor(mContext);
+    }
+
+    private void registerAllAppsPredictor() {
+        if (!areSuggestionsEnabled(mAllPredictionAppsState)) {
+            return;
+        }
         mAllPredictionAppsState.registerPredictor(mContext,
                 new AppPredictionContext.Builder(mContext)
                     .setUiSurface("home")
@@ -272,10 +325,6 @@ public class QuickstepModelDelegate extends ModelDelegate {
                     .build(),
                 mModel,
                 PredictionUpdateTask::new);
-
-
-        // TODO: get bundle
-        registerHotseatPredictor(mContext);
     }
 
     @WorkerThread
@@ -287,6 +336,9 @@ public class QuickstepModelDelegate extends ModelDelegate {
     }
 
     private void registerHotseatPredictor(Context context) {
+        if (!areSuggestionsEnabled(mHotseatPredictionState)) {
+            return;
+        }
         mHotseatPredictionState.registerPredictor(context,
                 new AppPredictionContext.Builder(context)
                     .setUiSurface("hotseat")

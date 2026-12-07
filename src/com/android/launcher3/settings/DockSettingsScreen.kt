@@ -166,6 +166,7 @@ private fun DockLayoutPreferences(
     state: DockSettingsState,
 ) {
     Category {
+        AppSuggestionsPreference(LauncherPrefs.HOTSEAT_APP_SUGGESTIONS)
         ListPreference(
             object : ListPreferenceModel {
                 override val title = context.getString(R.string.dock_rows)

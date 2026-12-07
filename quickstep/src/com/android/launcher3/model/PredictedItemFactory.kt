@@ -139,24 +139,23 @@ class PredictorState(
         val apm = ctx.getSystemService(AppPredictionManager::class.java) ?: return
         lastTargets = emptyList()
 
-        predictor =
-            apm.createAppPredictionSession(predictionContext).apply {
-                registerPredictionUpdates(MODEL_EXECUTOR) {
-                    val oldTargets = lastTargets
-                    lastTargets = it
+        val session = apm.createAppPredictionSession(predictionContext)
+        predictor = session
+        session.registerPredictionUpdates(MODEL_EXECUTOR) {
+            if (predictor !== session) return@registerPredictionUpdates
 
-                    // If no diff, skip
-                    if (
-                        oldTargets.size != lastTargets.size ||
-                            oldTargets.zip(lastTargets).any { (a1, a2) ->
-                                !areAppTargetsSame(a1, a2)
-                            }
-                    ) {
-                        model.enqueueModelUpdateTask(taskFactory.invoke(this@PredictorState, it))
-                    }
-                }
-                requestPredictionUpdate()
+            val oldTargets = lastTargets
+            lastTargets = it
+
+            // If no diff, skip
+            if (
+                oldTargets.size != lastTargets.size ||
+                    oldTargets.zip(lastTargets).any { (a1, a2) -> !areAppTargetsSame(a1, a2) }
+            ) {
+                model.enqueueModelUpdateTask(taskFactory.invoke(this, it))
             }
+        }
+        session.requestPredictionUpdate()
     }
 
     /** Destroys a previously created predictor */
