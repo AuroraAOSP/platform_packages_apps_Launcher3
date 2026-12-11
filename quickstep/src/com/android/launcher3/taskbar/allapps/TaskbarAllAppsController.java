@@ -105,9 +105,8 @@ public final class TaskbarAllAppsController {
     public void onDestroy() {
         if (mDexLaunchpad != null) {
             mDexLaunchpad.close(false);
-        } else {
-            cleanUpOverlay();
         }
+        cleanUpOverlay();
     }
 
     /** Updates the current {@link AppInfo} instances. */

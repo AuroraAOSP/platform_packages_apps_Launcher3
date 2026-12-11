@@ -518,18 +518,28 @@ public class TaskbarActivityContext extends BaseTaskbarContext {
                 && mControllers.taskbarDesktopModeController.isInDesktopMode(getDisplayId());
     }
 
+    private long mLastDexSettingsCheckMs = -1L;
+    private boolean mCachedDexSettingsEnabled = false;
+
     /** The external display can show the DeX taskbar before the first app is launched. */
     public boolean isDexDesktop() {
         final Display display = getDisplay();
-        return display != null && display.getDisplayId() != Display.DEFAULT_DISPLAY
-                && (display.getFlags() & (Display.FLAG_TRUSTED | Display.FLAG_PRIVATE))
-                        == Display.FLAG_TRUSTED
-                && display.canHostTasks()
-                && (isInDesktopMode() || showDesktopTaskbarForFreeformDisplay())
-                && Settings.Secure.getInt(getContentResolver(),
-                        Settings.Secure.UWU_EXTERNAL_DESKTOP_ENABLED, 0) != 0
-                && Settings.Secure.getInt(getContentResolver(),
-                        Settings.Secure.MIRROR_BUILT_IN_DISPLAY, 0) == 0;
+        if (display == null || display.getDisplayId() == Display.DEFAULT_DISPLAY
+                || (display.getFlags() & (Display.FLAG_TRUSTED | Display.FLAG_PRIVATE))
+                        != Display.FLAG_TRUSTED
+                || !display.canHostTasks()
+                || !(isInDesktopMode() || showDesktopTaskbarForFreeformDisplay())) {
+            return false;
+        }
+        final long now = android.os.SystemClock.uptimeMillis();
+        if (mLastDexSettingsCheckMs < 0 || now - mLastDexSettingsCheckMs >= 1000L) {
+            mLastDexSettingsCheckMs = now;
+            mCachedDexSettingsEnabled = Settings.Secure.getInt(getContentResolver(),
+                            Settings.Secure.UWU_EXTERNAL_DESKTOP_ENABLED, 0) != 0
+                    && Settings.Secure.getInt(getContentResolver(),
+                            Settings.Secure.MIRROR_BUILT_IN_DISPLAY, 0) == 0;
+        }
+        return mCachedDexSettingsEnabled;
     }
 
     @Override

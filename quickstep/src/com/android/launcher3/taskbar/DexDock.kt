@@ -25,6 +25,9 @@ internal class DexDock {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private var blur: BackgroundBlurDrawable? = null
+    private var blurViewRoot: android.view.ViewRootImpl? = null
+    private var lastBlurRadius = -1
+    private var lastCornerRadius = -1f
 
     /**
      * Draws the dock around the taskbar icons against the bottom of its window.
@@ -83,11 +86,27 @@ internal class DexDock {
         }
         blur?.let { return it }
         val viewRoot = host.viewRootImpl ?: return null
+        val blurRadius = (BLUR_DP * density).roundToInt()
+        val existing = blur
+        if (existing != null && blurViewRoot === viewRoot) {
+            if (lastBlurRadius != blurRadius) {
+                existing.setBlurRadius(blurRadius)
+                lastBlurRadius = blurRadius
+            }
+            if (lastCornerRadius != radius) {
+                existing.setCornerRadius(radius)
+                lastCornerRadius = radius
+            }
+            return existing
+        }
         return viewRoot.createBackgroundBlurDrawable().apply {
-            setBlurRadius((BLUR_DP * density).roundToInt())
+            setBlurRadius(blurRadius)
             setCornerRadius(radius)
             setColor(Color.TRANSPARENT)
             blur = this
+            blurViewRoot = viewRoot
+            lastBlurRadius = blurRadius
+            lastCornerRadius = radius
         }
     }
 
