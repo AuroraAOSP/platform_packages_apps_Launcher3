@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.view.View
+import android.view.ViewRootImpl
 import android.view.WindowManager
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import kotlin.math.roundToInt
@@ -25,7 +26,7 @@ internal class DexDock {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private var blur: BackgroundBlurDrawable? = null
-    private var blurViewRoot: android.view.ViewRootImpl? = null
+    private var blurViewRoot: ViewRootImpl? = null
     private var lastBlurRadius = -1
     private var lastCornerRadius = -1f
 
@@ -84,7 +85,6 @@ internal class DexDock {
             hide()
             return null
         }
-        blur?.let { return it }
         val viewRoot = host.viewRootImpl ?: return null
         val blurRadius = (BLUR_DP * density).roundToInt()
         val existing = blur
@@ -99,6 +99,7 @@ internal class DexDock {
             }
             return existing
         }
+        existing?.setVisible(false, false)
         return viewRoot.createBackgroundBlurDrawable().apply {
             setBlurRadius(blurRadius)
             setCornerRadius(radius)
