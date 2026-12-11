@@ -47,6 +47,9 @@ class PrismLauncherClockGlass {
     /**
      * Renders the clock as real-scene liquid glass. Returns true when the dedicated glass layer
      * is drawing, so the host must skip its own glyph/face draw to avoid double composition.
+     *
+     * Pass [takeOver] = true during unlock landing handoff so the home clock atomically takes over
+     * the glass layer before the flight glass is removed (zero-frame gap).
      */
     fun render(
         hostView: View,
@@ -54,6 +57,7 @@ class PrismLauncherClockGlass {
         alpha: Float,
         @Suppress("UNUSED_PARAMETER") contentKey: Int,
         layerZ: Int = -1,
+        takeOver: Boolean = false,
         drawMask: (Canvas) -> Unit,
     ): Boolean {
         val a = alpha.coerceIn(0f, 1f)
@@ -61,7 +65,7 @@ class PrismLauncherClockGlass {
             hideOnly()
             return false
         }
-        val opt = loadLockClockOptics() ?: run {
+        val opt = loadLockClockOptics(hostView.context) ?: run {
             release()
             return false
         }
@@ -70,10 +74,10 @@ class PrismLauncherClockGlass {
             return false
         }
         // Another instance currently owns the single glass layer (e.g. the unlock flight took over
-        // from the home clock). Do not fight it; fall back to the host's own drawing until the
-        // owner releases, at which point this instance may render again.
+        // from the home clock). Unless explicitly handing off via `takeOver = true`, do not fight
+        // it; fall back to the host's own drawing until the owner releases.
         val owner = activeInstance
-        if (owner != null && owner !== this) {
+        if (owner != null && owner !== this && !takeOver) {
             hideOnly()
             return false
         }
@@ -271,6 +275,7 @@ class PrismLauncherClockGlass {
         private const val TAG = "PrismLauncherClockGlass"
         private const val NAME = "PrismLauncherClockGlass"
         private const val KEY_CLOCK_LIQUID_GLASS = "lock_screen_clock_liquid_glass"
+        private const val SECURE_GLASS_KEY = "prism_glass_json"
         /** Consecutive real failures before the glass gives up until the next release. */
         private const val MAX_CONSECUTIVE_FAILURES = 3
         private const val BUFFER_QUANTUM = 128
@@ -325,14 +330,22 @@ class PrismLauncherClockGlass {
 
         @Volatile private var lastCheckMs = 0L
         @Volatile private var lastModified = -1L
+        @Volatile private var lastSecure: String? = null
         @Volatile private var cachedOptics: PrismKyantGlass.Optics? = PrismKyantGlass.Optics()
+
+        @JvmStatic
+        fun invalidateConfig() {
+            lastCheckMs = 0L
+            lastModified = -1L
+            lastSecure = null
+        }
 
         @JvmStatic
         fun isEnabled(context: Context): Boolean {
             val toggle = runCatching {
                 Settings.Secure.getInt(context.contentResolver, KEY_CLOCK_LIQUID_GLASS, 1) != 0
             }.getOrDefault(true)
-            return toggle && loadLockClockOptics() != null
+            return toggle && loadLockClockOptics(context) != null
         }
 
         @JvmStatic
@@ -348,10 +361,55 @@ class PrismLauncherClockGlass {
             return a.coerceIn(0f, 1f)
         }
 
-        private fun loadLockClockOptics(): PrismKyantGlass.Optics? {
+        private fun parseLockClockOptics(json: JSONObject): PrismKyantGlass.Optics? {
+            if (!json.optBoolean("enabled", true) || !json.optBoolean("lock", true)) return null
+            val ov = json.optJSONObject("lockClockOverride")
+            fun str(k: String, d: String) =
+                if (ov != null && ov.has(k) && !ov.isNull(k)) ov.optString(k, d) else json.optString(k, d)
+            fun flt(k: String, d: Double) =
+                (if (ov != null && ov.has(k) && !ov.isNull(k)) ov.optDouble(k, d) else json.optDouble(k, d)).toFloat()
+            fun bool(k: String, d: Boolean) =
+                if (ov != null && ov.has(k) && !ov.isNull(k)) ov.optBoolean(k, d) else json.optBoolean(k, d)
+            return PrismKyantGlass.Optics(
+                style = str("style", "hyperlight"),
+                refraction = flt("refraction", 0.85).coerceIn(0f, 1f),
+                refractionHeightDp = flt("refractionHeightDp", 22.0).coerceIn(4f, 64f),
+                depthEffect = flt("depthEffect", 0.45).coerceIn(0f, 1f),
+                blurRadiusDp = flt("blurRadiusDp", 14.0).coerceIn(0f, 48f),
+                edgeHighlight = flt("edgeHighlight", 0.50).coerceIn(0f, 1f),
+                chromatic = flt("chromatic", 0.08).coerceIn(0f, 0.5f),
+                saturation = flt("saturation", 1.35).coerceIn(0.5f, 2f),
+                lightAngleDeg = flt("lightAngleDeg", 235.0).coerceIn(0f, 360f),
+                softGlow = flt("softGlow", 0.25).coerceIn(0f, 1f),
+                brightness = flt("brightness", 1.05).coerceIn(0.6f, 1.6f),
+                reflection = flt("reflection", 0.35).coerceIn(0f, 1f),
+                directionalLight = flt("directionalLight", 0.55).coerceIn(0f, 1f),
+                burn = flt("burn", 0.10).coerceIn(0f, 1f),
+                borderThicknessDp = flt("borderThicknessDp", 0.85).coerceIn(0.25f, 2.5f),
+                dynamicBorder = bool("dynamicBorder", true),
+            )
+        }
+
+        private fun loadLockClockOptics(context: Context? = null): PrismKyantGlass.Optics? {
             val now = SystemClock.uptimeMillis()
-            if (now - lastCheckMs < CHECK_INTERVAL_MS && lastModified != -1L) return cachedOptics
+            if (now - lastCheckMs < CHECK_INTERVAL_MS && (lastModified != -1L || lastSecure != null)) {
+                return cachedOptics
+            }
             lastCheckMs = now
+            // Mirror SystemUI's PrismGlassConfig priority: Settings.Secure.prism_glass_json wins
+            // over file fallback so live changes from Settings take effect immediately.
+            val secure = runCatching {
+                context?.contentResolver?.let { Settings.Secure.getString(it, SECURE_GLASS_KEY) }
+            }.getOrNull()
+            if (!secure.isNullOrEmpty()) {
+                if (secure != lastSecure) {
+                    cachedOptics = runCatching { parseLockClockOptics(JSONObject(secure)) }.getOrNull()
+                    lastSecure = secure
+                    lastModified = -1L
+                }
+                return cachedOptics
+            }
+            lastSecure = null
             val file = PATHS.map(::File).firstOrNull { it.isFile }
             if (file == null) {
                 cachedOptics = PrismKyantGlass.Optics()
@@ -361,33 +419,7 @@ class PrismLauncherClockGlass {
             val mtime = file.lastModified()
             if (mtime == lastModified) return cachedOptics
             cachedOptics = runCatching {
-                val json = JSONObject(file.readText())
-                if (!json.optBoolean("enabled", true) || !json.optBoolean("lock", true)) return@runCatching null
-                val ov = json.optJSONObject("lockClockOverride")
-                fun str(k: String, d: String) =
-                    if (ov != null && ov.has(k) && !ov.isNull(k)) ov.optString(k, d) else json.optString(k, d)
-                fun flt(k: String, d: Double) =
-                    (if (ov != null && ov.has(k) && !ov.isNull(k)) ov.optDouble(k, d) else json.optDouble(k, d)).toFloat()
-                fun bool(k: String, d: Boolean) =
-                    if (ov != null && ov.has(k) && !ov.isNull(k)) ov.optBoolean(k, d) else json.optBoolean(k, d)
-                PrismKyantGlass.Optics(
-                    style = str("style", "hyperlight"),
-                    refraction = flt("refraction", 0.85).coerceIn(0f, 1f),
-                    refractionHeightDp = flt("refractionHeightDp", 22.0).coerceIn(4f, 64f),
-                    depthEffect = flt("depthEffect", 0.45).coerceIn(0f, 1f),
-                    blurRadiusDp = flt("blurRadiusDp", 14.0).coerceIn(0f, 48f),
-                    edgeHighlight = flt("edgeHighlight", 0.50).coerceIn(0f, 1f),
-                    chromatic = flt("chromatic", 0.08).coerceIn(0f, 0.5f),
-                    saturation = flt("saturation", 1.35).coerceIn(0.5f, 2f),
-                    lightAngleDeg = flt("lightAngleDeg", 235.0).coerceIn(0f, 360f),
-                    softGlow = flt("softGlow", 0.25).coerceIn(0f, 1f),
-                    brightness = flt("brightness", 1.05).coerceIn(0.6f, 1.6f),
-                    reflection = flt("reflection", 0.35).coerceIn(0f, 1f),
-                    directionalLight = flt("directionalLight", 0.55).coerceIn(0f, 1f),
-                    burn = flt("burn", 0.10).coerceIn(0f, 1f),
-                    borderThicknessDp = flt("borderThicknessDp", 0.85).coerceIn(0.25f, 2.5f),
-                    dynamicBorder = bool("dynamicBorder", true),
-                )
+                parseLockClockOptics(JSONObject(file.readText()))
             }.getOrNull()
             lastModified = mtime
             return cachedOptics

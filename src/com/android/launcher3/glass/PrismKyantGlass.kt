@@ -21,6 +21,7 @@ import android.graphics.Shader
 import android.graphics.drawable.InsetDrawable
 import android.os.IBinder
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.SurfaceControl
 import android.view.View
@@ -39,6 +40,7 @@ import org.json.JSONObject
 object PrismKyantGlass {
     private const val TAG = "PrismKyantGlass"
     private const val ACTION_THEME_CHANGED = "org.prismengine.action.THEME_CHANGED"
+    private const val SECURE_GLASS_KEY = "prism_glass_json"
     private const val REGION_GLASS_MAGIC = 170184.0f
     private val PATHS = arrayOf(
         "/data/system/prism/active/glass.json",
@@ -108,6 +110,8 @@ object PrismKyantGlass {
         }
     }
 
+    @Volatile private var appContext: Context? = null
+    @Volatile private var lastSecure: String? = null
     @Volatile private var lastCheckMs = 0L
     @Volatile private var lastModified = -1L
     @Volatile private var cached: ParsedConfig? = null
@@ -367,7 +371,9 @@ object PrismKyantGlass {
         crossWindow: Boolean = true,
         verticalInsetPx: Int = 0,
     ): Boolean {
-        ensureReceiver(view.context.applicationContext)
+        val app = view.context.applicationContext
+        if (appContext == null) appContext = app
+        ensureReceiver(app)
         detach(view)
         val optics = opticsFor(scope)
         if (optics == null) {
@@ -615,16 +621,44 @@ object PrismKyantGlass {
     fun reloadAll() {
         lastCheckMs = 0L
         lastModified = -1L
+        lastSecure = null
+        PrismLauncherClockGlass.invalidateConfig()
         val entries = synchronized(bindings) { bindings.entries.map { it.key to it.value } }
         entries.forEach { (view, binding) ->
             view.post { applyEffectNow(view, binding) }
         }
     }
 
+    private fun parseConfig(json: JSONObject): ParsedConfig {
+        val base = parseOptics(json, Optics())
+        return ParsedConfig(
+            enabled = json.optBoolean("enabled", true),
+            base = base,
+            launcherSearch = json.optBoolean("launcherSearch", true),
+            recentsDock = json.optBoolean("recentsDock", true),
+            searchOptics = parseOptics(json.optJSONObject("launcherSearchOverride"), base),
+            dockOptics = parseOptics(json.optJSONObject("recentsDockOverride"), base),
+        )
+    }
+
     private fun loadConfig(): ParsedConfig? {
         val now = SystemClock.uptimeMillis()
-        if (now - lastCheckMs < CHECK_INTERVAL_MS && lastModified != -1L) return cached
+        if (now - lastCheckMs < CHECK_INTERVAL_MS && (lastModified != -1L || lastSecure != null)) return cached
         lastCheckMs = now
+        val secure = runCatching {
+            appContext?.contentResolver?.let { Settings.Secure.getString(it, SECURE_GLASS_KEY) }
+        }.getOrNull()
+        if (!secure.isNullOrEmpty()) {
+            if (secure != lastSecure) {
+                cached = runCatching { parseConfig(JSONObject(secure)) }.onFailure {
+                    Log.w(TAG, "Invalid secure glass config in Launcher3", it)
+                }.getOrNull()
+                lastSecure = secure
+                lastModified = -1L
+            }
+            return cached
+        }
+        lastSecure = null
         val file = PATHS.map(::File).firstOrNull { it.isFile }
         if (file == null) {
             val base = Optics()
@@ -635,16 +669,7 @@ object PrismKyantGlass {
         val mtime = file.lastModified()
         if (mtime == lastModified) return cached
         cached = runCatching {
-            val json = JSONObject(file.readText())
-            val base = parseOptics(json, Optics())
-            ParsedConfig(
-                enabled = json.optBoolean("enabled", true),
-                base = base,
-                launcherSearch = json.optBoolean("launcherSearch", true),
-                recentsDock = json.optBoolean("recentsDock", true),
-                searchOptics = parseOptics(json.optJSONObject("launcherSearchOverride"), base),
-                dockOptics = parseOptics(json.optJSONObject("recentsDockOverride"), base),
-            )
+            parseConfig(JSONObject(file.readText()))
         }.onFailure {
             Log.w(TAG, "Invalid glass.json in Launcher3", it)
         }.getOrNull()
