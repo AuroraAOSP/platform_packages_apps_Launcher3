@@ -22,6 +22,8 @@ import static com.android.launcher3.Utilities.mapBoundToRange;
 import static com.android.launcher3.views.FloatingIconView.SHAPE_PROGRESS_DURATION;
 import static com.android.quickstep.util.FloatingIconViewHelper.getFloatingIconView;
 
+import com.android.launcher3.pixelmotion.PixelMotionPrefs; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelWorkspaceShift; // AuroraOS: PixelMotionSuite motion
 import android.animation.AnimatorSet;
 import android.content.Context;
 import android.graphics.Rect;
@@ -518,6 +520,15 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
                 new ScalingWorkspaceRevealAnim(mContainer, mSiblingAnimation,
                         getWindowTargetRect(), true /* playAlphaReveal */,
                         true /* playBlur */).start();
+            }
+        }
+
+        @Override
+        public void playAtomicAnimation(float velocity) {
+            super.playAtomicAnimation(velocity);
+            // AuroraOS: PixelMotionSuite motion workspace sink after the icon return animation is armed (checklist 2.1)
+            if (mContainer != null && PixelMotionPrefs.workspaceEnabled(mContainer)) {
+                PixelWorkspaceShift.shift(mContainer, velocity, false /* rising */);
             }
         }
 

@@ -27,6 +27,8 @@ import static com.android.launcher3.touch.OverScroll.OVERSCROLL_DAMP_FACTOR;
 import static com.android.launcher3.touch.PagedOrientationHandler.VIEW_SCROLL_BY;
 import static com.android.launcher3.touch.PagedOrientationHandler.VIEW_SCROLL_TO;
 
+import com.android.launcher3.pixelmotion.PixelMotionPrefs; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelPageRecoil; // AuroraOS: PixelMotionSuite motion
 import android.animation.LayoutTransition;
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -110,6 +112,8 @@ public abstract class PagedView<T extends View & PageIndicator> extends ViewGrou
     protected int mNextPage = INVALID_PAGE;
     protected int mMaxScroll;
     protected int mMinScroll;
+    // AuroraOS: PixelMotionSuite motion release speed (px/s) of the last finger-up, consumed by the Workspace snap hook
+    private float mPixelMotionReleasePxPerSec;
     protected OverScroller mScroller;
     private VelocityTracker mVelocityTracker;
     protected int mPageSpacing = 0;
@@ -581,6 +585,13 @@ public abstract class PagedView<T extends View & PageIndicator> extends ViewGrou
 
     protected boolean computeScrollHelper() {
         if (mScroller.computeScrollOffset()) {
+            // AuroraOS: PixelMotionSuite motion edge peek: briefly widen min/max so scrollTo() can draw the overshoot
+            final int pixelSavedMinScroll = mMinScroll;
+            final int pixelSavedMaxScroll = mMaxScroll;
+            if (this instanceof Workspace) {
+                mMinScroll = PixelPageRecoil.widenEdgeBound(mScroller, mMinScroll, false);
+                mMaxScroll = PixelPageRecoil.widenEdgeBound(mScroller, mMaxScroll, true);
+            }
             // Don't bother scrolling if the page does not need to be moved
             int oldPos = mOrientationHandler.getPrimaryScroll(this);
             int newPos = mScroller.getCurrX();
@@ -608,6 +619,12 @@ public abstract class PagedView<T extends View & PageIndicator> extends ViewGrou
                 abortScrollerAnimation(false);
             }
 
+            if (this instanceof Workspace) {
+                // AuroraOS: PixelMotionSuite motion restore the real scroll bounds after the frame
+                mMinScroll = pixelSavedMinScroll;
+                mMaxScroll = pixelSavedMaxScroll;
+                PixelPageRecoil.restoreEdgeBound(mScroller);
+            }
             invalidate();
             return true;
         } else if (mNextPage != INVALID_PAGE) {
@@ -1419,6 +1436,11 @@ public abstract class PagedView<T extends View & PageIndicator> extends ViewGrou
                 int velocity = (int) mOrientationHandler.getPrimaryVelocity(velocityTracker,
                         mActivePointerId);
                 float delta = primaryDirection - mDownMotionPrimary;
+                // AuroraOS: PixelMotionSuite motion finger up while dragging: the next snapToPage may add recoil
+                if (this instanceof Workspace) {
+                    mPixelMotionReleasePxPerSec = Math.abs(velocity);
+                    PixelPageRecoil.markReleasing(mScroller);
+                }
 
                 View current = getPageAt(mCurrentPage);
                 if (current == null) {
@@ -1498,6 +1520,9 @@ public abstract class PagedView<T extends View & PageIndicator> extends ViewGrou
                 }
                 mEdgeGlowLeft.onFlingVelocity(velocity);
                 mEdgeGlowRight.onFlingVelocity(velocity);
+                if (this instanceof Workspace) {
+                    PixelPageRecoil.clearReleasing(mScroller); // AuroraOS: PixelMotionSuite motion one release, one snap
+                }
             }
 
             // Detect if user tries to swipe to -1 page but gets disallowed by checking if there was
@@ -1813,7 +1838,35 @@ public abstract class PagedView<T extends View & PageIndicator> extends ViewGrou
             abortScrollerAnimation(false);
         }
 
+        // AuroraOS: PixelMotionSuite motion page recoil: ask the helper for an overshoot duration (Workspace only)
+        final boolean pixelWorkspace = this instanceof Workspace;
+        if (pixelWorkspace && !immediate && PixelMotionPrefs.pageEnabled(getContext())
+                && !((Workspace) this).isSwitchingState()
+                && !((Workspace) this).isModalStateForPixelMotion()
+                && getChildCount() >= 2) {
+            final int pixelStart = mOrientationHandler.getPrimaryScroll(this);
+            final PixelPageRecoil.SnapRequest pixelRequest = new PixelPageRecoil.SnapRequest();
+            pixelRequest.eligible = true;
+            pixelRequest.sourcePage = mCurrentPage;
+            pixelRequest.targetPage = whichPage;
+            pixelRequest.delta = delta;
+            pixelRequest.direction = Integer.signum(delta);
+            pixelRequest.endScroll = pixelStart + delta;
+            pixelRequest.pageWidth = mOrientationHandler.getMeasuredSize(this);
+            pixelRequest.spaceBeyond = pixelMotionSpaceBeyond(
+                    whichPage, pixelRequest.direction, pixelRequest.endScroll);
+            pixelRequest.edge = pixelRequest.spaceBeyond <= 0;
+            pixelRequest.releasePxPerSec = mPixelMotionReleasePxPerSec;
+            int pixelDuration = PixelPageRecoil.beforeSnapToPage(mScroller, pixelRequest);
+            if (pixelDuration > 0) {
+                duration = pixelDuration;
+            }
+        }
         mScroller.startScroll(mOrientationHandler.getPrimaryScroll(this), 0, delta, 0, duration);
+        if (pixelWorkspace) {
+            PixelPageRecoil.clearPendingSnap(mScroller);
+            PixelPageRecoil.clearReleasing(mScroller);
+        }
         updatePageIndicator();
 
         // Trigger a compute() to finish switching pages if necessary
@@ -1824,6 +1877,23 @@ public abstract class PagedView<T extends View & PageIndicator> extends ViewGrou
 
         invalidate();
         return Math.abs(delta) > 0;
+    }
+
+    /** AuroraOS: PixelMotionSuite motion distance from {@code endScroll} to the next page beyond it, or 0 at an edge. */
+    private int pixelMotionSpaceBeyond(int page, int direction, int endScroll) {
+        if (direction == 0) {
+            return 0;
+        }
+        for (int neighbor = page - 1; neighbor <= page + 1; neighbor += 2) {
+            if (neighbor < 0 || neighbor >= getChildCount()) {
+                continue;
+            }
+            int diff = getScrollForPage(neighbor) - endScroll;
+            if (diff != 0 && Integer.signum(diff) == direction) {
+                return Math.abs(diff);
+            }
+        }
+        return 0;
     }
 
     public boolean scrollLeft() {

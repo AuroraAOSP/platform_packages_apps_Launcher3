@@ -51,6 +51,8 @@ import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCH
 
 import static java.util.Objects.requireNonNull;
 
+import com.android.launcher3.pixelmotion.PixelMotionPrefs; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelPageRecoil; // AuroraOS: PixelMotionSuite motion
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.LayoutTransition;
@@ -422,6 +424,11 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
 
         setHapticFeedbackEnabled(false);
         initWorkspace();
+        // AuroraOS: PixelMotionSuite motion page recoil: swap in the overshoot scroller (checklist 3)
+        if (PixelMotionPrefs.pageEnabled(context)) {
+            mScroller = PixelPageRecoil.wrap(context,
+                    com.android.app.animation.Interpolators.SCROLL);
+        }
 
         // Disable multitouch across the workspace/all apps/customize tray
         setMotionEventSplittingEnabled(true);
@@ -1282,6 +1289,11 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
 
     public boolean isSwitchingState() {
         return mIsSwitchingState;
+    }
+
+    /** AuroraOS: PixelMotionSuite motion exposes the private modal check to PagedView's page-recoil hook. */
+    public boolean isModalStateForPixelMotion() {
+        return workspaceInModalState();
     }
 
     /**

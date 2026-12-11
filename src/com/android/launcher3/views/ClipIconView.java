@@ -24,6 +24,7 @@ import static com.android.launcher3.views.FloatingIconView.SHAPE_PROGRESS_DURATI
 
 import static java.lang.Math.max;
 
+import com.android.launcher3.pixelmotion.PixelIconLayers; // AuroraOS: PixelMotionSuite motion
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -323,18 +324,59 @@ public class ClipIconView extends View implements ClipPathView {
         invalidate();
     }
 
+    // AuroraOS: PixelMotionSuite motion accessors for PixelIconLayers (same package as FloatingIconView).
+    boolean isAdaptiveIconForPixelMotion() {
+        return mIsAdaptiveIcon;
+    }
+
+    boolean isFolderIconForPixelMotion() {
+        return mIsFolderIcon;
+    }
+
+    @Nullable
+    Drawable getForegroundForPixelMotion() {
+        return mForeground;
+    }
+
+    @Nullable
+    Drawable getBackgroundForPixelMotion() {
+        return mBackground;
+    }
+
+    void setForegroundForPixelMotion(@Nullable Drawable foreground) {
+        mForeground = foreground;
+    }
+
+    void setBackgroundForPixelMotion(@Nullable Drawable background) {
+        mBackground = background;
+    }
+
+    Rect getFinalDrawableBoundsForPixelMotion() {
+        return mFinalDrawableBounds;
+    }
+
+    @Nullable
+    PathWrapper getClipPathForPixelMotion() {
+        return mClipPath;
+    }
+
     @Override
     public void draw(Canvas canvas) {
         int count1 = canvas.save();
         if (mClipPath != null) {
             canvas.clipPath(mClipPath.getPath());
         }
+        // AuroraOS: PixelMotionSuite motion layered fg/bg composite owns the draw when a PixelIconLayers frame is ready
+        final boolean pixelLayered = PixelIconLayers.beforeDraw(
+                this, mForeground, mBackground, mFinalDrawableBounds);
         int count2 = canvas.save();
-        if (mBackground != null) {
-            mBackground.draw(canvas);
-        }
-        if (mForeground != null) {
-            mForeground.draw(canvas);
+        if (!pixelLayered) {
+            if (mBackground != null) {
+                mBackground.draw(canvas);
+            }
+            if (mForeground != null) {
+                mForeground.draw(canvas);
+            }
         }
         canvas.restoreToCount(count2);
         super.draw(canvas);
@@ -350,6 +392,10 @@ public class ClipIconView extends View implements ClipPathView {
                     drawScale * mTaskViewArtist.taskViewTranslationY);
             canvas.scale(drawScale, drawScale);
             mTaskViewArtist.taskViewDrawCallback.accept(canvas);
+        }
+        // Composite adaptive layers after task content (checklist §1.7).
+        if (pixelLayered) {
+            PixelIconLayers.afterDraw(this, canvas, mClipPath, mFinalDrawableBounds);
         }
         canvas.restoreToCount(count1);
     }

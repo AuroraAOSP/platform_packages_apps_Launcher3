@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +37,17 @@ import com.android.settingslib.spa.widget.preference.SwitchPreference
 import com.android.settingslib.spa.widget.preference.SwitchPreferenceModel
 import com.android.settingslib.spa.widget.scaffold.SettingsPager
 import com.android.settingslib.spa.widget.ui.Category
+import kotlin.math.roundToInt
+import org.prismengine.core.BaselineMd3eArchetype
+import org.prismengine.core.NodeLabel
+import org.prismengine.core.PrismCollection
+import org.prismengine.core.PrismHost
+import org.prismengine.core.PrismNode
+import org.prismengine.core.PrismSection
+import org.prismengine.core.PrismShell
+import org.prismengine.runtime.PackSnapshot
+import org.prismengine.runtime.PrismThemePublication
+import org.prismengine.runtime.archetype
 
 private class DockSettingsState(prefs: LauncherPrefs) {
     val enabled = mutableStateOf(prefs.get(LauncherPrefs.HOTSEAT_ENABLED))
@@ -130,33 +145,72 @@ fun DockSettingsContent(contentPadding: PaddingValues) {
 }
 
 @Composable
-fun SearchSettingsContent(contentPadding: PaddingValues) {
+fun SearchSettingsContent(onBack: () -> Unit, onReset: () -> Unit) {
     val context = LocalContext.current
     val prefs = LauncherPrefs.get(context)
     val state = remember { DockSettingsState(prefs) }
-
-    Column(
-        modifier = Modifier
-            .padding(contentPadding)
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        MainSwitchPreference(
-            object : SwitchPreferenceModel {
-                override val title = context.getString(R.string.show_dock_search)
-                override val checked = { state.searchEnabled.value }
-                override val onCheckedChange = { enabled: Boolean ->
-                    state.searchEnabled.value = enabled
-                    saveSearchSettings(context, prefs, state)
-                }
-            }
-        )
+    val updates = remember(context.applicationContext) {
+        PrismThemePublication.observe(context.applicationContext)
+    }
+    val snapshot by updates.collectAsState(initial = PackSnapshot())
+    val archetype = remember(snapshot, context.packageName) {
+        runCatching { snapshot.archetype(context.packageName) }.getOrDefault(BaselineMd3eArchetype)
+    }
+    val title = context.getString(R.string.search_bar_settings)
+    val save = { saveSearchSettings(context, state) }
+    fun label(id: String, titleRes: Int) = NodeLabel(id, context.getString(titleRes))
+    fun toggle(id: String, titleRes: Int, setting: MutableState<Boolean>) = PrismNode.Toggle(
+        label(id, titleRes),
+        setting.value,
+        onChange = {
+            setting.value = it
+            save()
+        },
+    )
+    fun slider(id: String, titleRes: Int, setting: MutableIntState, maximum: Int) = PrismNode.Slider(
+        label(id, titleRes),
+        value = setting.intValue.toFloat(),
+        range = 0f..maximum.toFloat(),
+        onChange = { setting.intValue = it.roundToInt() },
+        onFinished = save,
+    )
+    val controls = buildList {
+        add(toggle("enabled", R.string.show_dock_search, state.searchEnabled))
         if (state.searchEnabled.value) {
-            Category {
-                DockSearchPreferences(context, prefs, state)
-            }
+            add(PrismNode.Choice(
+                label("provider", R.string.search_provider),
+                options = QsbSearchProvider.entries.map { context.getString(it.nameRes) },
+                selected = state.providerIndex.intValue,
+                onSelect = { index ->
+                    if (index in QsbSearchProvider.entries.indices) {
+                        state.providerIndex.intValue = index
+                        save()
+                    }
+                },
+            ))
+            add(toggle("accent", R.string.apply_accent_color_label, state.qsbThemed))
+            add(toggle("web-search", R.string.force_website_search, state.qsbForceWebsite))
+            add(toggle("match-drawer", R.string.match_drawer_search, state.qsbMatchDrawer))
+            add(slider("radius", R.string.corner_radius_label, state.qsbRadius, 100))
+            add(slider("transparency", R.string.qsb_hotseat_background_transparency, state.qsbAlpha, 100))
+            add(slider("stroke", R.string.qsb_hotseat_stroke_width, state.qsbStrokeWidth, 10))
         }
     }
+    PrismHost(
+        shell = PrismShell(
+            title = title,
+            sections = listOf(
+                PrismSection("search", title, "", listOf(PrismCollection("controls", null, controls))),
+            ),
+            selectedSection = "search",
+            onSelectSection = {},
+            commands = listOf(
+                PrismNode.Action(NodeLabel("back", context.getString(android.R.string.cancel)), onBack),
+                PrismNode.Action(label("reset", R.string.action_reset), onReset),
+            ),
+        ),
+        archetype = archetype,
+    )
 }
 
 @Composable
@@ -246,54 +300,6 @@ private fun DockBackgroundPreferences(
 }
 
 @Composable
-private fun DockSearchPreferences(
-    context: android.content.Context,
-    prefs: LauncherPrefs,
-    state: DockSettingsState,
-) {
-    ListPreference(
-        object : ListPreferenceModel {
-            override val title = context.getString(R.string.search_provider)
-            override val options = QsbSearchProvider.entries.mapIndexed { index, provider ->
-                ListPreferenceOption(index, context.getString(provider.nameRes))
-            }
-            override val selectedId = state.providerIndex
-            override val onIdSelected: (Int) -> Unit = {
-                state.providerIndex.intValue = it
-                saveSearchSettings(context, prefs, state)
-            }
-        }
-    )
-    DockSwitch(R.string.apply_accent_color_label, state.qsbThemed.value) {
-        state.qsbThemed.value = it
-        saveSearchSettings(context, prefs, state)
-    }
-    DockSwitch(R.string.force_website_search, state.qsbForceWebsite.value) {
-        state.qsbForceWebsite.value = it
-        saveSearchSettings(context, prefs, state)
-    }
-    DockSwitch(R.string.match_drawer_search, state.qsbMatchDrawer.value) {
-        state.qsbMatchDrawer.value = it
-        saveSearchSettings(context, prefs, state)
-    }
-    DockSlider(
-        R.string.corner_radius_label, state.qsbRadius.intValue, 0..100,
-        onValueChange = { state.qsbRadius.intValue = it },
-        onValueChangeFinished = { saveSearchSettings(context, prefs, state) },
-    )
-    DockSlider(
-        R.string.qsb_hotseat_background_transparency, state.qsbAlpha.intValue, 0..100,
-        onValueChange = { state.qsbAlpha.intValue = it },
-        onValueChangeFinished = { saveSearchSettings(context, prefs, state) },
-    )
-    DockSlider(
-        R.string.qsb_hotseat_stroke_width, state.qsbStrokeWidth.intValue, 0..10,
-        onValueChange = { state.qsbStrokeWidth.intValue = it },
-        onValueChangeFinished = { saveSearchSettings(context, prefs, state) },
-    )
-}
-
-@Composable
 private fun DockSwitch(titleRes: Int, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val context = LocalContext.current
     SwitchPreference(
@@ -355,7 +361,6 @@ private fun saveDockSettings(
 
 private fun saveSearchSettings(
     context: android.content.Context,
-    prefs: LauncherPrefs,
     state: DockSettingsState,
 ) {
     applyLauncherSetting(

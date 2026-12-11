@@ -167,8 +167,18 @@ public class OverviewState extends LauncherState {
 
     @Override
     public ScrimColors getWorkspaceScrimColor(Launcher launcher) {
+        int bgColor = Themes.getAttrColor(launcher, R.attr.overviewScrimColor);
+        int pct = android.provider.Settings.Secure.getInt(
+                launcher.getContentResolver(), "launcher_recents_scrim_alpha", 25);
+        pct = Math.max(0, Math.min(100, pct));
+        int scaledAlpha = Math.round(Color.alpha(bgColor) * (pct / 100f));
+        bgColor = Color.argb(
+                scaledAlpha,
+                Color.red(bgColor),
+                Color.green(bgColor),
+                Color.blue(bgColor));
         return new ScrimColors(
-                /* backgroundColor= */ Themes.getAttrColor(launcher, R.attr.overviewScrimColor),
+                /* backgroundColor= */ bgColor,
                 /* foregroundColor= */ Color.TRANSPARENT);
     }
 

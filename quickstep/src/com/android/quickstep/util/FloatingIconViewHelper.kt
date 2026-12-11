@@ -16,6 +16,7 @@
 
 package com.android.quickstep.util
 
+import com.android.launcher3.pixelmotion.PixelIconLayers // AuroraOS: PixelMotionSuite motion
 import android.graphics.RectF
 import android.view.View
 import com.android.launcher3.uioverrides.QuickstepLauncher
@@ -52,6 +53,8 @@ object FloatingIconViewHelper {
                 positionOut,
                 isOpening,
             )
+        // AuroraOS: PixelMotionSuite motion establish the opening/closing layered-icon frame for this floating view
+        PixelIconLayers.register(floatingIconView.clipIconViewForPixelMotion, isOpening)
         if (!isOpening) {
             launcher.offsetBoundsXToHotseatIfApplicable(positionOut, originalView)
         }

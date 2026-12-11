@@ -13,22 +13,50 @@ import android.graphics.drawable.InsetDrawable
 import android.view.View
 import com.android.launcher3.LauncherPrefs
 import com.android.launcher3.R
+import com.android.launcher3.glass.PrismKyantGlass
 import com.android.launcher3.util.Themes
 import kotlin.math.roundToInt
 
 /** Shared visual styling for the Home and All Apps search bars. */
 object SearchBarUI {
-    /** Applies Home QSB colors, transparency, corner radius, and stroke to [view]. */
+    /** Applies Home QSB colors, transparency, corner radius, and unified Prism Kyant0 liquid glass. */
     @JvmStatic
     @JvmOverloads
     fun applyBackground(view: View, insetVerticalPadding: Boolean = false) {
-        view.background = createBackground(view.context, insetVerticalPadding)
+        val glass = PrismKyantGlass.isEnabled(PrismKyantGlass.Scope.LAUNCHER_SEARCH)
+        view.background = createBackground(view.context, insetVerticalPadding, glass)
+        if (glass) {
+            // Home QSB (`!insetVerticalPadding`) sits directly over the Wallpaper window with no
+            // window blur -> use cross-window SurfaceControl SAMPLE_BEHIND.
+            // All Apps search bar (`insetVerticalPadding`) sits ABOVE QuickstepLauncher's
+            // backgroundBlurRadius & ScrimView -> MUST use in-window View backdrop effect
+            // (a SurfaceControl at z=-1 would be hidden behind Launcher's own blur & scrim!).
+            val verticalInset = if (insetVerticalPadding) {
+                view.resources.getDimensionPixelSize(R.dimen.uwu_qsb_widget_vertical_padding)
+            } else {
+                0
+            }
+            PrismKyantGlass.apply(
+                view,
+                PrismKyantGlass.Scope.LAUNCHER_SEARCH,
+                -1f,
+                { view.background = createBackground(view.context, insetVerticalPadding, false) },
+                !insetVerticalPadding,
+                verticalInset,
+            )
+        } else {
+            PrismKyantGlass.detach(view)
+        }
     }
 
     /** Creates the common search bar background, optionally inset like the All Apps field. */
     @JvmStatic
     @JvmOverloads
-    fun createBackground(context: Context, insetVerticalPadding: Boolean = false): Drawable {
+    fun createBackground(
+        context: Context,
+        insetVerticalPadding: Boolean = false,
+        glass: Boolean = false,
+    ): Drawable {
         val prefs = LauncherPrefs.get(context)
         val themed = prefs.get(LauncherPrefs.HOTSEAT_QSB_THEMED)
         val nightMode = context.resources.configuration.uiMode and
@@ -44,7 +72,7 @@ object SearchBarUI {
         val shape = GradientDrawable().apply {
             setColor(
                 Color.argb(
-                    alpha,
+                    if (glass) 0 else alpha,
                     Color.red(baseColor),
                     Color.green(baseColor),
                     Color.blue(baseColor),
@@ -57,7 +85,7 @@ object SearchBarUI {
                 prefs.get(LauncherPrefs.HOTSEAT_QSB_CORNER_RADIUS)
 
             val strokeWidth = prefs.get(LauncherPrefs.HOTSEAT_QSB_STROKE_WIDTH)
-            if (strokeWidth > 0f) {
+            if (!glass && strokeWidth > 0f) {
                 val configuredStrokeColor = prefs.get(LauncherPrefs.HOTSEAT_QSB_STROKE_COLOR)
                 setStroke(
                     strokeWidth.roundToInt(),

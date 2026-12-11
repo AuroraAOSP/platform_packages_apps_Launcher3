@@ -15,6 +15,9 @@
  */
 package com.android.quickstep.util;
 
+import com.android.launcher3.pixelmotion.PixelHomeSpringController; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelMotionPrefs; // AuroraOS: PixelMotionSuite motion
+
 
 import static java.lang.annotation.RetentionPolicy.SOURCE;
 
@@ -123,7 +126,7 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
     public @interface Tracking{}
 
     @Tracking
-    public final int mTracking;
+    public int mTracking;
     protected final float mStiffnessX;
     protected final float mStiffnessY;
     protected final float mDampingX;
@@ -150,6 +153,29 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
     public RectF getTargetRect() {
         return mTargetRect;
     }
+
+    /** AuroraOS: PixelMotionSuite motion force TOP tracking for home icon landings. */
+    public void setTrackingForPixelMotion(@Tracking int tracking) {
+        mTracking = tracking;
+        mCurrentY = getTrackedYFromRect(mStartRect);
+    }
+
+    public RectF getStartRectForPixelMotion() {
+        return mStartRect;
+    }
+
+    public float getCurrentYForPixelMotion() {
+        return mCurrentY;
+    }
+
+    public SpringAnimation getRectXSpringForPixelMotion() {
+        return mRectXSpring;
+    }
+
+    public SpringAnimation getRectYSpringForPixelMotion() {
+        return mRectYSpring;
+    }
+
 
     private float getTrackedYFromRect(RectF rect) {
         switch (mTracking) {
@@ -203,6 +229,14 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
      * @param velocityPxPerMs Velocity of swipe in px/ms.
      */
     public void start(Context context, @Nullable DeviceProfile profile, PointF velocityPxPerMs) {
+        // AuroraOS: PixelMotionSuite motion prepare home-icon landing (tracking / state)
+        if (PixelMotionPrefs.iconEnabled(context)) {
+            float density = context.getResources().getDisplayMetrics().density;
+            PixelHomeSpringController.beforeStart(context, this, mStartRect, mTargetRect,
+                    velocityPxPerMs, /* dragFraction */
+                    PixelHomeSpringController.takeNextDragFraction(), density,
+                    /* redirectFling */ false);
+        }
         // Only tell caller that we ended if both x and y animations have ended.
         OnAnimationEndListener onXEndListener = ((animation, canceled, centerX, velocityX) -> {
             mRectXAnimEnded = true;
@@ -256,6 +290,11 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
                         .setStartValue(startY)
                         .setStartVelocity(yVelocityPxPerS)
                         .addEndListener(onYEndListener);
+
+        // AuroraOS: PixelMotionSuite motion retune springs / fling redirect before start
+        if (PixelMotionPrefs.iconEnabled(context)) {
+            PixelHomeSpringController.afterSpringsBuilt(this, velocityPxPerMs);
+        }
 
         float dampingZ = rp.getFloat(R.dimen.swipe_up_rect_scale_damping_ratio_v2);
         mRectScaleAnim =
@@ -355,6 +394,7 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
     private void maybeOnEnd() {
         if (mAnimsStarted && isEnded()) {
             mAnimsStarted = false;
+            PixelHomeSpringController.detach(this); // AuroraOS: PixelMotionSuite motion
             setCanRelease(true);
             for (Animator.AnimatorListener animatorListener : mAnimatorListeners) {
                 animatorListener.onAnimationEnd(null);
@@ -363,6 +403,7 @@ public class RectFSpringAnim extends SurfaceReleaseCheck {
     }
 
     public void cancel() {
+        PixelHomeSpringController.detach(this); // AuroraOS: PixelMotionSuite motion
         if (mAnimsStarted) {
             for (OnUpdateListener onUpdateListener : mOnUpdateListeners) {
                 onUpdateListener.onCancel();

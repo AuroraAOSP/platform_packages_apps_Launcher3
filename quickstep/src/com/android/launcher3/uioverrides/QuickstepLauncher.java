@@ -298,6 +298,7 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
     private DesktopRecentsTransitionController mDesktopRecentsTransitionController;
 
     private SafeCloseable mViewCapture;
+    private com.android.quickstep.cos.CosClockPlacer mCosClockPlacer;
 
     private boolean mEnableWidgetDepth;
 
@@ -665,6 +666,10 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
             recentsView.destroy();
         }
 
+        if (mCosClockPlacer != null) {
+            mCosClockPlacer.destroy();
+            mCosClockPlacer = null;
+        }
         super.onDestroy();
         if (mViewCapture != null) mViewCapture.close();
         removeBackAnimationCallback(mSplitSelectStateController.getSplitBackHandler());
@@ -794,6 +799,8 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
         OverviewComponentObserver.INSTANCE.get(this)
                 .addOverviewChangeListener(mOverviewChangeListener);
         new TraceStateLoggerHelper(this).startTraceStateLogger();
+        mCosClockPlacer = new com.android.quickstep.cos.CosClockPlacer(this);
+        mCosClockPlacer.start();
     }
 
     @Override
@@ -897,6 +904,9 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
         TaskbarInteractor ti = mTaskbarInteractor;
         if (ti != null) {
             ti.onLauncherResume();
+        }
+        if (mCosClockPlacer != null && mCosClockPlacer.getUnlockController() != null) {
+            mCosClockPlacer.getUnlockController().dispatchClockState();
         }
     }
 
@@ -1340,13 +1350,18 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
             // This is needed in case items are rebound while the unfold animation is in progress.
             mLauncherUnfoldAnimationController.updateRegisteredViewsIfNeeded();
         }
+        if (mCosClockPlacer != null) {
+            mCosClockPlacer.sync();
+        }
     }
 
     @NonNull
     @Override
     public ActivityOptionsWrapper getActivityLaunchOptions(View v, @Nullable ItemInfo item) {
+        ItemInfo resolvedItem = item != null ? item : (ItemInfo) v.getTag();
+        com.android.launcher3.pixelmotion.splash.HomeSplashSender.maybeSend(this, v, resolvedItem);
         ActivityOptionsWrapper activityOptions = mAppTransitionManager.getActivityLaunchOptions(
-                v, item != null ? item : (ItemInfo) v.getTag());
+                v, resolvedItem);
         if (mLastTouchUpTime > 0) {
             activityOptions.options.setSourceInfo(ActivityOptions.SourceInfo.TYPE_LAUNCHER,
                     mLastTouchUpTime);

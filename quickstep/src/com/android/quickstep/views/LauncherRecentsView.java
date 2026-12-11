@@ -162,6 +162,14 @@ public class LauncherRecentsView extends RecentsView<QuickstepLauncher, Launcher
         }
 
         setFreezeViewVisibility(true);
+
+        // AuroraOS: PixelMotionSuite Recents Dock (Prism system.motion.v1)
+        if (mContainer instanceof com.android.launcher3.Launcher) {
+            boolean showDock = toState == OVERVIEW && !toState.displayOverviewTasksAsGrid(mContainer.getDeviceProfile());
+            com.android.launcher3.pixelmotion.recents.RecentsDockHost
+                    .forLauncher((com.android.launcher3.Launcher) mContainer)
+                    .onOverviewStateChanged(showDock, getPagedViewOrientedState().getRecentsActivityRotation());
+        }
     }
 
     @Override
@@ -176,6 +184,11 @@ public class LauncherRecentsView extends RecentsView<QuickstepLauncher, Launcher
         if (!finalState.isRecentsViewVisible) {
             // Clean-up logic that occurs when recents is no longer in use/visible.
             reset();
+            if (mContainer instanceof com.android.launcher3.Launcher) {
+                com.android.launcher3.pixelmotion.recents.RecentsDockHost
+                        .forLauncher((com.android.launcher3.Launcher) mContainer)
+                        .hideAndDetach();
+            }
         }
         boolean isOverlayEnabled = finalState == OVERVIEW || finalState == OVERVIEW_MODAL_TASK;
         setOverlayEnabled(isOverlayEnabled);

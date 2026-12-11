@@ -23,6 +23,7 @@ import android.gui.EarlyWakeupInfo;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.Trace;
+import android.provider.Settings;
 import android.util.FloatProperty;
 import android.util.Log;
 import android.view.SurfaceControl;
@@ -32,6 +33,7 @@ import androidx.annotation.Nullable;
 
 import com.android.app.animation.Interpolators;
 import com.android.launcher3.Flags;
+import com.android.launcher3.LauncherState;
 import com.android.launcher3.R;
 import com.android.launcher3.Utilities;
 import com.android.launcher3.anim.AnimatedFloat;
@@ -210,6 +212,27 @@ public class BaseDepthControllerImpl<
         return mCrossWindowBlursEnabled && !hasOpaqueBg && !mPauseBlurs;
     }
 
+    /**
+     * Per-state blur radius for App Drawer & Recents (0..100% of stock, default 25% = 1/4 of stock).
+     */
+    protected int getMaxBlurRadiusForState() {
+        STATE state = mContainer.getStateManager().getState();
+        String key = null;
+        if (LauncherState.OVERVIEW.equals(state)
+                || LauncherState.OVERVIEW_MODAL_TASK.equals(state)
+                || LauncherState.OVERVIEW_SPLIT_SELECT.equals(state)) {
+            key = "launcher_recents_blur_intensity";
+        } else if (LauncherState.ALL_APPS.equals(state)) {
+            key = "launcher_drawer_blur_intensity";
+        }
+        if (key == null) {
+            return mMaxBlurRadius;
+        }
+        int pct = Settings.Secure.getInt(mContainer.getContentResolver(), key, 25);
+        pct = Math.max(0, Math.min(100, pct));
+        return Math.round(mMaxBlurRadius * (pct / 100f));
+    }
+
     protected void onInvalidSurface() { }
 
     protected void applyDepthAndBlur() {
@@ -257,7 +280,7 @@ public class BaseDepthControllerImpl<
         SurfaceControl blurSurface = mBlurSurface != null ? mBlurSurface : mBaseSurface;
 
         int previousBlur = mCurrentBlur;
-        int newBlur = shouldBlur() ? (int) (blurAmount * mMaxBlurRadius) : 0;
+        int newBlur = shouldBlur() ? (int) (blurAmount * getMaxBlurRadiusForState()) : 0;
         int delta = Math.abs(newBlur - previousBlur);
         if (skipSimilarBlur && delta < Utilities.dpToPx(1) && newBlur != 0 && previousBlur != 0
                 && blurAmount != 1f) {

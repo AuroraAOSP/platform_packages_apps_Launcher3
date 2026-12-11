@@ -102,6 +102,7 @@ import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.ItemInfoMatcher.forFolderMatch;
 import static com.android.launcher3.util.SettingsCache.TOUCHPAD_NATURAL_SCROLLING;
 
+import com.android.launcher3.pixelmotion.PixelWorkspaceShift; // AuroraOS: PixelMotionSuite motion
 import android.animation.Animator;
 import android.animation.AnimatorSet;
 import android.animation.ValueAnimator;
@@ -1128,6 +1129,7 @@ public class Launcher extends StatefulActivity<LauncherState>
         super.onResume();
         mLauncherUiState.setIsResumedActivity(true);
         DragView.removeAllViews(this);
+        PixelWorkspaceShift.settleIfRaised(this); // AuroraOS: PixelMotionSuite motion settle a lifted workspace on resume
         TraceHelper.INSTANCE.endSection();
     }
 

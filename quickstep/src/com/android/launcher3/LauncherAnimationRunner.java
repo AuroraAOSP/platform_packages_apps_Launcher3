@@ -21,6 +21,7 @@ import static com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR;
 import static com.android.launcher3.util.window.RefreshRateTracker.getSingleFrameMs;
 import static com.android.systemui.shared.recents.utilities.Utilities.postAtFrontOfQueueAsynchronously;
 
+import com.android.launcher3.pixelmotion.PixelOpening; // AuroraOS: PixelMotionSuite motion
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
@@ -199,6 +200,10 @@ public class LauncherAnimationRunner extends RemoteAnimationRunnerCompat {
                             Math.min(getSingleFrameMs(context), animation.getTotalDuration()));
                 }
                 animation.start();
+                // AuroraOS: PixelMotionSuite motion opening start: align the root clock with the delayed icon group
+                if (!skipFirstFrame) {
+                    PixelOpening.maybeAdvanceStart(animation);
+                }
             }
         }
 

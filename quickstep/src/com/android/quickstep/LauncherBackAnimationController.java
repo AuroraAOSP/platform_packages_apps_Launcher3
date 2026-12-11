@@ -26,6 +26,8 @@ import static com.android.launcher3.BaseActivity.INVISIBLE_ALL;
 import static com.android.launcher3.BaseActivity.INVISIBLE_BY_PENDING_FLAGS;
 import static com.android.launcher3.BaseActivity.PENDING_INVISIBLE_BY_WALLPAPER_ANIMATION;
 
+import com.android.launcher3.pixelmotion.PixelMotionPrefs; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelWorkspaceShift; // AuroraOS: PixelMotionSuite motion
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -528,6 +530,11 @@ public class LauncherBackAnimationController {
                     cornerRadius,
                     mBackInProgress /* fromPredictiveBack */);
         startTransitionAnimations(backAnim);
+        // AuroraOS: PixelMotionSuite motion workspace sink on predictive-back commit (fixed strength, checklist 2.1)
+        if (PixelMotionPrefs.workspaceEnabled(mLauncher)) {
+            PixelWorkspaceShift.shift(mLauncher, PixelWorkspaceShift.WORKSPACE_SHIFT_VELOCITY,
+                    false /* rising */);
+        }
     }
 
     private void finishAnimation() {

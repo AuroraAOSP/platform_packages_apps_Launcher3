@@ -80,6 +80,7 @@ import android.provider.Settings;
 import android.provider.Settings.Secure;
 import android.util.Log;
 import android.util.Pair;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.View;
@@ -515,6 +516,20 @@ public class TaskbarActivityContext extends BaseTaskbarContext {
     public boolean isInDesktopMode() {
         return mControllers != null
                 && mControllers.taskbarDesktopModeController.isInDesktopMode(getDisplayId());
+    }
+
+    /** The external display can show the DeX taskbar before the first app is launched. */
+    public boolean isDexDesktop() {
+        final Display display = getDisplay();
+        return display != null && display.getDisplayId() != Display.DEFAULT_DISPLAY
+                && (display.getFlags() & (Display.FLAG_TRUSTED | Display.FLAG_PRIVATE))
+                        == Display.FLAG_TRUSTED
+                && display.canHostTasks()
+                && (isInDesktopMode() || showDesktopTaskbarForFreeformDisplay())
+                && Settings.Secure.getInt(getContentResolver(),
+                        Settings.Secure.UWU_EXTERNAL_DESKTOP_ENABLED, 0) != 0
+                && Settings.Secure.getInt(getContentResolver(),
+                        Settings.Secure.MIRROR_BUILT_IN_DISPLAY, 0) == 0;
     }
 
     @Override

@@ -15,6 +15,7 @@
  */
 package com.android.launcher3.settings
 
+import com.android.launcher3.pixelmotion.PixelMotionPrefs // AuroraOS: PixelMotionSuite motion
 import android.content.Context
 import android.content.Intent
 import android.os.SystemProperties
@@ -206,17 +207,13 @@ fun LauncherSettingsScreen(startRoute: String? = null) {
                 }
             }
             composable(SEARCH_ROUTE) {
-                SettingsScaffold(
-                    title = context.getString(R.string.search_bar_settings),
-                    actions = {
-                        ResetAction {
-                            resetSearchSettings(context)
-                            recreateSettings(context)
-                        }
+                SearchSettingsContent(
+                    onBack = { navController.popBackStack() },
+                    onReset = {
+                        resetSearchSettings(context)
+                        recreateSettings(context)
                     },
-                ) { padding ->
-                    SearchSettingsContent(padding)
-                }
+                )
             }
             composable(DRAWER_ROUTE) {
                 SettingsScaffold(
@@ -573,6 +570,57 @@ private fun MainSettingsContent(
                     }
                 )
             }
+            // AuroraOS: PixelMotionSuite motion Pixel Motion toggles (restart Launcher to apply)
+            Category(title = context.getString(R.string.pixel_motion_section_title)) {
+                PixelMotionSwitchPreference(
+                    context,
+                    PixelMotionPrefs.PREF_PIXEL_MOTION_ICON,
+                    R.string.pixel_motion_icon_title,
+                    R.string.pixel_motion_icon_summary,
+                    Icons.Outlined.AutoAwesome,
+                    SettingsIconTone.Tertiary,
+                )
+                PixelMotionSwitchPreference(
+                    context,
+                    PixelMotionPrefs.PREF_PIXEL_MOTION_WORKSPACE,
+                    R.string.pixel_motion_workspace_title,
+                    R.string.pixel_motion_workspace_summary,
+                    Icons.Outlined.GridView,
+                    SettingsIconTone.Primary,
+                )
+                PixelMotionSwitchPreference(
+                    context,
+                    PixelMotionPrefs.PREF_PIXEL_MOTION_PAGE,
+                    R.string.pixel_motion_page_title,
+                    R.string.pixel_motion_page_summary,
+                    Icons.Outlined.Gesture,
+                    SettingsIconTone.Secondary,
+                )
+                PixelMotionSwitchPreference(
+                    context,
+                    PixelMotionPrefs.PREF_PIXEL_RECENTS_DOCK,
+                    R.string.pixel_recents_dock_title,
+                    R.string.pixel_recents_dock_summary,
+                    Icons.Outlined.GridView,
+                    SettingsIconTone.Primary,
+                )
+                PixelMotionSwitchPreference(
+                    context,
+                    PixelMotionPrefs.PREF_PIXEL_RECENTS_FLOAT,
+                    R.string.pixel_recents_float_title,
+                    R.string.pixel_recents_float_summary,
+                    Icons.Outlined.AutoAwesome,
+                    SettingsIconTone.Tertiary,
+                )
+                PixelMotionSwitchPreference(
+                    context,
+                    PixelMotionPrefs.PREF_PIXEL_SPLASH_LAYERS,
+                    R.string.pixel_splash_layers_title,
+                    R.string.pixel_splash_layers_summary,
+                    Icons.Outlined.Palette,
+                    SettingsIconTone.Secondary,
+                )
+            }
             Category(title = context.getString(R.string.settings_icons_section)) {
                 Preference(
                     model = object : PreferenceModel {
@@ -617,7 +665,8 @@ private fun MainSettingsContent(
                 )
             }
             Category {
-                val release = SystemProperties.get("ro.uwu.release", "")
+                val release = SystemProperties.get("ro.aurora.release", "")
+                    .ifBlank { SystemProperties.get("ro.uwu.release", "") }
                 Preference(
                     model = object : PreferenceModel {
                         override val title = context.getString(R.string.version_info)
@@ -687,6 +736,37 @@ private fun NavigationBarHintPreference(context: Context) {
                 enabled = newChecked
             }
         }
+    )
+}
+
+// AuroraOS: PixelMotionSuite motion default-on switch backed by the launcher shared preferences (see PixelMotionPrefs).
+@Composable
+private fun PixelMotionSwitchPreference(
+    context: Context,
+    key: String,
+    titleRes: Int,
+    summaryRes: Int,
+    imageVector: ImageVector,
+    tone: SettingsIconTone,
+) {
+    val sharedPrefs =
+        remember {
+            context.getSharedPreferences(LauncherFiles.SHARED_PREFERENCES_KEY, Context.MODE_PRIVATE)
+        }
+    var enabled by remember(key) { mutableStateOf(sharedPrefs.getBoolean(key, true)) }
+
+    SwitchPreference(
+        model =
+            object : SwitchPreferenceModel {
+                override val title = context.getString(titleRes)
+                override val icon = settingsPreferenceIcon(imageVector, tone)
+                override val summary = { context.getString(summaryRes) }
+                override val checked = { enabled }
+                override val onCheckedChange = { newChecked: Boolean ->
+                    enabled = newChecked
+                    sharedPrefs.edit().putBoolean(key, newChecked).apply()
+                }
+            }
     )
 }
 

@@ -731,4 +731,19 @@
     <string name="folder_creator_add" translatable="false">Add</string>
     <string name="folder_creator_cancel" translatable="false">Cancel</string>
 
+
+    <!-- AuroraOS: PixelMotionSuite motion settings labels -->
+    <string name="pixel_motion_section_title">Pixel Motion</string>
+    <string name="pixel_motion_icon_title">App open/close animation</string>
+    <string name="pixel_motion_icon_summary">Android 10-style icon motion, fling, and layered icons</string>
+    <string name="pixel_motion_workspace_title">Workspace rise and sink</string>
+    <string name="pixel_motion_workspace_summary">Desktop icons shift when opening or returning home</string>
+    <string name="pixel_motion_page_title">Page overshoot</string>
+    <string name="pixel_motion_page_summary">Home screens gently overshoot then settle when paging</string>
+    <string name="pixel_recents_dock_title">Overview dock</string>
+    <string name="pixel_recents_dock_summary">Show quick app dock in Recents (bottom in portrait, right in landscape)</string>
+    <string name="pixel_recents_float_title">Dock freeform launch</string>
+    <string name="pixel_recents_float_summary">Open apps from the Overview dock in a floating window when supported</string>
+    <string name="pixel_splash_layers_title">Layered splash icons</string>
+    <string name="pixel_splash_layers_summary">Fill app splash screen with dominant icon background color and foreground layer</string>
 </resources>

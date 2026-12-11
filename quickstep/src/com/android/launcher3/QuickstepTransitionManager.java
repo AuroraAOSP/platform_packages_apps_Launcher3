@@ -69,6 +69,11 @@ import static com.android.systemui.shared.Flags.enableRecentsInTaskbar;
 import static com.android.systemui.shared.system.QuickStepContract.getWindowCornerRadius;
 import static com.android.systemui.shared.system.QuickStepContract.supportsRoundedCornersOnWindows;
 
+import com.android.launcher3.pixelmotion.OpeningTiming; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelIconLayers; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelMotionPrefs; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelOpening; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelWorkspaceShift; // AuroraOS: PixelMotionSuite motion
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
@@ -425,6 +430,21 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
      * targets are displayed.
      */
     public ActivityOptionsWrapper getActivityLaunchOptions(View v, ItemInfo itemInfo) {
+        // AuroraOS: PixelMotionSuite motion remember whether this launch came from the hotseat (dock rises 1.45x, checklist 2.3)
+        if (PixelMotionPrefs.workspaceEnabled(mLauncher)) {
+            boolean fromDock = false;
+            if (v != null && mLauncher.getHotseat() != null) {
+                android.view.ViewParent p = v.getParent();
+                while (p instanceof android.view.View) {
+                    if (p == mLauncher.getHotseat()) {
+                        fromDock = true;
+                        break;
+                    }
+                    p = p.getParent();
+                }
+            }
+            PixelWorkspaceShift.noteLaunchFromHotseat(fromDock);
+        }
         boolean fromRecents = isLaunchingFromRecents(v, null /* targets */);
         RunnableList onEndCallback = new RunnableList();
 
@@ -916,9 +936,39 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         final SurfaceControl scrimLayer = addScrimLayer(surfaceApplier, openingSurfaces);
         final float scrimAlpha = getScrimAlpha();
 
+        // AuroraOS: PixelMotionSuite motion opening curve (checklist 1.1-1.2): pixelTiming is non-null only for A10-eligible
+        // icon launches; pixelCurve is non-null whenever the icon toggle is on.
+        final OpeningTiming pixelTiming;
+        final PixelOpening.Curve pixelCurve;
+        if (PixelMotionPrefs.iconEnabled(mLauncher)) {
+            int pixelCellHeight =
+                    mLauncher.getDeviceProfile().getWorkspaceProfile().getCellHeightPx();
+            pixelTiming = PixelOpening.selectIfEligible(v, windowTargetBounds,
+                    launcherIconBounds, pixelCellHeight);
+            pixelCurve = PixelOpening.curveFor(pixelTiming);
+            // Keep the stock icon alpha curve; layered drawing only changes fg/bg composition.
+            PixelIconLayers.setOpeningFade(floatingView, true);
+        } else {
+            pixelTiming = null;
+            pixelCurve = null;
+        }
+        // Per-property clocks. Disabled => identical to the stock listener defaults.
+        final Interpolator openDx = pixelCurve != null ? pixelCurve.dx : mOpeningXInterpolator;
+        final Interpolator openDy = pixelCurve != null ? pixelCurve.dy : mOpeningInterpolator;
+        final Interpolator openScale =
+                pixelCurve != null ? pixelCurve.scale : mOpeningInterpolator;
+        final Interpolator openCrop = pixelCurve != null ? pixelCurve.crop : mOpeningInterpolator;
+        final Interpolator openRadius =
+                pixelCurve != null ? pixelCurve.windowRadius : mOpeningInterpolator;
+
         AnimatorSet animatorSet = new AnimatorSet();
         ValueAnimator appAnimator = ValueAnimator.ofFloat(0, 1);
-        appAnimator.setDuration(APP_LAUNCH_DURATION);
+        if (pixelCurve != null) {
+            appAnimator.setDuration(PixelOpening.durationMs(pixelTiming));
+            PixelOpening.rememberIconAnimator(appAnimator, pixelTiming != null);
+        } else {
+            appAnimator.setDuration(APP_LAUNCH_DURATION);
+        }
         appAnimator.setInterpolator(LINEAR);
         appAnimator.addListener(floatingView);
         appAnimator.addListener(new AnimatorListenerAdapter() {
@@ -959,23 +1009,30 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         final float finalShadowRadius = appTargetsAreTranslucent ? 0 : mMaxShadowRadius;
 
         MultiValueUpdateListener listener = new MultiValueUpdateListener(mOpeningInterpolator) {
-            FloatProp mDx = new FloatProp(0, prop.dX, mOpeningXInterpolator);
-            FloatProp mDy = new FloatProp(0, prop.dY);
+            // AuroraOS: PixelMotionSuite motion per-property opening interpolators
+            FloatProp mDx = new FloatProp(0, prop.dX, openDx);
+            FloatProp mDy = new FloatProp(0, prop.dY, openDy);
 
             FloatProp mIconScaleToFitScreen = new FloatProp(prop.initialAppIconScale,
-                    prop.finalAppIconScale);
+                    prop.finalAppIconScale, openScale);
             FloatProp mIconAlpha = new FloatProp(prop.iconAlphaStart, 0f,
-                    clampToDuration(LINEAR, APP_LAUNCH_ALPHA_START_DELAY, APP_LAUNCH_ALPHA_DURATION,
-                            APP_LAUNCH_DURATION));
+                    pixelCurve != null && pixelCurve.iconFade != null
+                            ? pixelCurve.iconFade
+                            : clampToDuration(LINEAR, APP_LAUNCH_ALPHA_START_DELAY,
+                                    APP_LAUNCH_ALPHA_DURATION, APP_LAUNCH_DURATION));
 
-            FloatProp mWindowRadius =
-                    new FloatProp(initialWindowRadius, getWindowCornerRadius(mLauncher));
+            FloatProp mWindowRadius = new FloatProp(initialWindowRadius,
+                    getWindowCornerRadius(mLauncher), openRadius);
             FloatProp mShadowRadius = new FloatProp(0, finalShadowRadius);
 
-            FloatProp mCropRectCenterX = new FloatProp(prop.cropCenterXStart, prop.cropCenterXEnd);
-            FloatProp mCropRectCenterY = new FloatProp(prop.cropCenterYStart, prop.cropCenterYEnd);
-            FloatProp mCropRectWidth = new FloatProp(prop.cropWidthStart, prop.cropWidthEnd);
-            FloatProp mCropRectHeight = new FloatProp(prop.cropHeightStart, prop.cropHeightEnd);
+            FloatProp mCropRectCenterX =
+                    new FloatProp(prop.cropCenterXStart, prop.cropCenterXEnd, openCrop);
+            FloatProp mCropRectCenterY =
+                    new FloatProp(prop.cropCenterYStart, prop.cropCenterYEnd, openCrop);
+            FloatProp mCropRectWidth =
+                    new FloatProp(prop.cropWidthStart, prop.cropWidthEnd, openCrop);
+            FloatProp mCropRectHeight =
+                    new FloatProp(prop.cropHeightStart, prop.cropHeightEnd, openCrop);
 
             FloatProp mNavFadeOut = new FloatProp(1f, 0f, clampToDuration(
                     NAV_FADE_OUT_INTERPOLATOR, 0, ANIMATION_NAV_FADE_OUT_DURATION,
@@ -1004,18 +1061,21 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                             windowTargetBounds, launcherIconBounds, v,
                             dragLayerBounds[0], dragLayerBounds[1], hasSplashScreen,
                             floatingView.isDifferentFromAppIcon());
-                    mCropRectCenterY = new FloatProp(prop.cropCenterYStart, prop.cropCenterYEnd);
-                    mCropRectHeight = new FloatProp(prop.cropHeightStart, prop.cropHeightEnd);
-                    mDy = new FloatProp(0, prop.dY);
+                    // AuroraOS: PixelMotionSuite motion keep pixel interpolators when the inset recreates the props
+                    mCropRectCenterY = new FloatProp(prop.cropCenterYStart, prop.cropCenterYEnd, openCrop);
+                    mCropRectHeight = new FloatProp(prop.cropHeightStart, prop.cropHeightEnd, openCrop);
+                    mDy = new FloatProp(0, prop.dY, openDy);
                     mIconScaleToFitScreen = new FloatProp(prop.initialAppIconScale,
-                            prop.finalAppIconScale);
-                    float interpolatedPercent = getDefaultInterpolator().getInterpolation(percent);
-                    mCropRectHeight.value = Utilities.mapRange(interpolatedPercent,
+                            prop.finalAppIconScale, openScale);
+                    float cropPercent = openCrop.getInterpolation(percent);
+                    float dyPercent = openDy.getInterpolation(percent);
+                    float scalePercent = openScale.getInterpolation(percent);
+                    mCropRectHeight.value = Utilities.mapRange(cropPercent,
                             prop.cropHeightStart, prop.cropHeightEnd);
-                    mCropRectCenterY.value = Utilities.mapRange(interpolatedPercent,
+                    mCropRectCenterY.value = Utilities.mapRange(cropPercent,
                             prop.cropCenterYStart, prop.cropCenterYEnd);
-                    mDy.value = Utilities.mapRange(interpolatedPercent, 0, prop.dY);
-                    mIconScaleToFitScreen.value = Utilities.mapRange(interpolatedPercent,
+                    mDy.value = Utilities.mapRange(dyPercent, 0, prop.dY);
+                    mIconScaleToFitScreen.value = Utilities.mapRange(scalePercent,
                             prop.initialAppIconScale, prop.finalAppIconScale);
                 }
 
@@ -1147,6 +1207,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             }
         };
         appAnimator.addUpdateListener(listener);
+        // AuroraOS: PixelMotionSuite motion workspace rise (checklist 2.1): lift page/dock while the launcher is closing
+        if (launcherClosing && PixelMotionPrefs.workspaceEnabled(mLauncher)) {
+            PixelWorkspaceShift.shift(mLauncher, PixelWorkspaceShift.WORKSPACE_SHIFT_VELOCITY,
+                    true /* rising */);
+        }
         // Since we added a start delay, call update here to init the FloatingIconView properly.
         listener.onUpdate(0, true /* initOnly */);
 

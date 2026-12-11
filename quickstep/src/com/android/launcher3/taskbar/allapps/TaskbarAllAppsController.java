@@ -20,6 +20,7 @@ import static com.android.launcher3.taskbar.TaskbarDesktopExperienceFlags.enable
 
 import android.content.res.Resources;
 import android.graphics.Rect;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 
@@ -31,6 +32,7 @@ import com.android.launcher3.DeviceProfile;
 import com.android.launcher3.Flags;
 import com.android.launcher3.LauncherModel;
 import com.android.launcher3.R;
+import com.android.launcher3.allapps.AllAppsStore;
 import com.android.launcher3.appprediction.PredictionRowView;
 import com.android.launcher3.dragndrop.DragOptions.PreDragCondition;
 import com.android.launcher3.model.data.AppInfo;
@@ -64,6 +66,8 @@ public final class TaskbarAllAppsController {
     private @Nullable TaskbarAllAppsSlideInView mSlideInView;
     private @Nullable TaskbarAllAppsContainerView mAppsView;
     private @Nullable TaskbarSearchSessionController mSearchSessionController;
+    private @Nullable DexLaunchpadView mDexLaunchpad;
+    private @Nullable Runnable mRemoveDexAppsListener;
 
     // Application data models.
     private @NonNull AppInfo[] mApps = EMPTY_ARRAY;
@@ -99,7 +103,11 @@ public final class TaskbarAllAppsController {
 
     /** Clean up the controller. */
     public void onDestroy() {
-        cleanUpOverlay();
+        if (mDexLaunchpad != null) {
+            mDexLaunchpad.close(false);
+        } else {
+            cleanUpOverlay();
+        }
     }
 
     /** Updates the current {@link AppInfo} instances. */
@@ -151,7 +159,11 @@ public final class TaskbarAllAppsController {
 
     private void toggle(boolean showKeyboard) {
         if (isOpen()) {
-            mSlideInView.close(true);
+            if (mDexLaunchpad != null) {
+                mDexLaunchpad.close(true);
+            } else {
+                mSlideInView.close(true);
+            }
         } else {
             mControllers.taskbarEduTooltipController.hide();
             mControllers.taskbarPopupController.maybeCloseMultiInstanceMenu();
@@ -172,7 +184,8 @@ public final class TaskbarAllAppsController {
 
     /** Returns {@code true} if All Apps is open. */
     public boolean isOpen() {
-        return mSlideInView != null && mSlideInView.isOpen();
+        return (mDexLaunchpad != null && mDexLaunchpad.isOpen())
+                || (mSlideInView != null && mSlideInView.isOpen());
     }
 
     private void show(boolean animate) {
@@ -186,13 +199,21 @@ public final class TaskbarAllAppsController {
      * @param showKeyboard whether to show the keyboard when all apps is open
      */
     public void show(boolean animate, boolean showKeyboard) {
-        if (mAppsView != null) {
+        if (mAppsView != null || mDexLaunchpad != null) {
             return;
         }
         // Explicitly close the keyboard quick switch view to prevent it showing below the All
         // apps view.
         mControllers.keyboardQuickSwitchController.closeQuickSwitchView();
         mOverlayContext = mControllers.taskbarOverlayController.requestWindow();
+
+        var taskbar = mControllers.taskbarActivityContext;
+        if (taskbar.isDexDesktop()
+                && Settings.Secure.getInt(taskbar.getContentResolver(),
+                        "penguin_dex_launchpad", 1) != 0) {
+            showDexLaunchpad(animate, showKeyboard);
+            return;
+        }
 
         // Initialize search session for All Apps.
         mSearchSessionController = TaskbarSearchSessionController.newInstance(mOverlayContext);
@@ -254,6 +275,38 @@ public final class TaskbarAllAppsController {
         // doesn't also close
         mOverlayContext.getDragController().setDisallowGlobalDrag(mDisallowGlobalDrag);
         mOverlayContext.getDragController().setDisallowLongClick(mDisallowLongClick);
+    }
+
+    private void showDexLaunchpad(boolean animate, boolean showKeyboard) {
+        var store = mControllers.taskbarActivityContext.getActivityComponent().getAppsStore();
+        mDexLaunchpad = DexLaunchpadView.show(
+                mOverlayContext, store.getApps(), animate, showKeyboard, this::onDexLaunchpadClosed);
+        var sharedState = mControllers.getSharedState();
+        if (sharedState != null) {
+            sharedState.allAppsVisible = true;
+        }
+        mTaskbarUiState.setTaskbarAllAppsOpen(true);
+        AllAppsStore.OnUpdateListener listener = () -> {
+            if (mDexLaunchpad != null) {
+                mDexLaunchpad.setApps(store.getApps());
+            }
+        };
+        store.addUpdateListener(listener);
+        mRemoveDexAppsListener = () -> store.removeUpdateListener(listener);
+    }
+
+    private void onDexLaunchpadClosed() {
+        if (mRemoveDexAppsListener != null) {
+            mRemoveDexAppsListener.run();
+            mRemoveDexAppsListener = null;
+        }
+        mDexLaunchpad = null;
+        mOverlayContext = null;
+        var sharedState = mControllers.getSharedState();
+        if (sharedState != null) {
+            sharedState.allAppsVisible = false;
+        }
+        mTaskbarUiState.setTaskbarAllAppsOpen(false);
     }
 
     private void cleanUpOverlay() {

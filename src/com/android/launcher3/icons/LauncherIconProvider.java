@@ -125,6 +125,11 @@ public class LauncherIconProvider extends IconProvider {
                 .getCustomImageDrawable(mContext, key);
         if (customImage != null) return new IconPackDrawable(customImage);
 
+        // A Prism pack wins over the local icon pack, but never over a per-component
+        // icon the user picked by hand (handled above).
+        Drawable prismImage = PrismLauncherIcons.iconFor(mContext, info.packageName, density);
+        if (prismImage != null) return new IconPackDrawable(prismImage);
+
         IconPackEntry entry = IconOverrideRepository.INSTANCE.get(mContext, key);
         if (entry == null) {
             String packageName = LauncherPrefs.get(mContext)
@@ -148,7 +153,8 @@ public class LauncherIconProvider extends IconProvider {
                 LauncherPrefs.get(mContext).get(LauncherPrefs.ICON_PACK_PACKAGE),
                 IconOverrideRepository.INSTANCE.getPackageState(
                         mContext, info.packageName, user),
-                "icon-pack-artwork-v1");
+                "icon-pack-artwork-v1",
+                PrismLauncherIcons.stateKey());
     }
 
     private Map<String, ThemeData> getThemedIconMap() {

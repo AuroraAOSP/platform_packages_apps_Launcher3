@@ -61,6 +61,7 @@ class TaskbarBackgroundRenderer(private val context: TaskbarActivityContext) {
     var translationXForBubbleBar = 0f
 
     private val transientBackgroundBounds = context.transientTaskbarBounds
+    private val dexDock = DexDock()
 
     private val shadowAlpha: Float
     private var shadowBlur = 0f
@@ -150,6 +151,8 @@ class TaskbarBackgroundRenderer(private val context: TaskbarActivityContext) {
         canvas.save()
         if (!isTransientTaskbar || transientBackgroundBounds.isEmpty || isAnimatingPinning) {
             drawPersistentBackground(canvas)
+        } else {
+            dexDock.hide()
         }
         canvas.restore()
         canvas.save()
@@ -160,6 +163,18 @@ class TaskbarBackgroundRenderer(private val context: TaskbarActivityContext) {
     }
 
     private fun drawPersistentBackground(canvas: Canvas) {
+        if (context.isDexDesktop &&
+            !isAnimatingPinning && !isAnimatingPersistentTaskbar &&
+            !transientBackgroundBounds.isEmpty) {
+            dexDock.draw(
+                canvas, context.dragLayer,
+                transientBackgroundBounds.left.toFloat(), transientBackgroundBounds.right.toFloat(),
+                min(maxPersistentTaskbarHeight, backgroundHeight),
+                paint.color, paint.alpha, context.resources.displayMetrics.density,
+            )
+            return
+        }
+        dexDock.hide()
         if (isAnimatingPinning || isAnimatingPersistentTaskbar) {
             val persistentTaskbarHeight = maxPersistentTaskbarHeight * backgroundProgress
             canvas.translate(0f, canvas.height - persistentTaskbarHeight)

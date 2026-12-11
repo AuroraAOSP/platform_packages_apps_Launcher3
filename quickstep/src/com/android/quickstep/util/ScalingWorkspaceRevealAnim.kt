@@ -16,6 +16,9 @@
 
 package com.android.quickstep.util
 
+import android.view.animation.DecelerateInterpolator // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelHomeSpringController // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelMotionPrefs // AuroraOS: PixelMotionSuite motion
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
@@ -93,6 +96,11 @@ class ScalingWorkspaceRevealAnim(
     private var blurLayer: SurfaceControl? = null
     private var surfaceTransactionApplier: SurfaceTransactionApplier =
         SurfaceTransactionApplier(launcher.dragLayer)
+    // AuroraOS: PixelMotionSuite motion checklist §1.6 paired home-icon spring
+    private val fixedHomeIcon: Boolean =
+        siblingAnimation != null &&
+            PixelMotionPrefs.iconEnabled(launcher) &&
+            PixelHomeSpringController.isFixedHomeTarget(siblingAnimation)
 
     init {
         // Interrupt the current animations, if any.
@@ -127,6 +135,10 @@ class ScalingWorkspaceRevealAnim(
                 MIN_SIZE
             }
 
+        // AuroraOS: PixelMotionSuite motion fixed home-icon landing (checklist 1.6): decelerate scale, no retarget
+        val scaleInterp: android.view.animation.Interpolator =
+            if (fixedHomeIcon) DecelerateInterpolator(1.35f) else SCALE_INTERPOLATOR
+
         // Scale the Workspace and Hotseat around the same pivot.
         workspace.setPivotToScaleWithSelf(hotseat)
         animation.addFloat(
@@ -134,14 +146,14 @@ class ScalingWorkspaceRevealAnim(
             WORKSPACE_SCALE_PROPERTY_FACTORY[SCALE_INDEX_WORKSPACE_STATE],
             fromSize,
             MAX_SIZE,
-            SCALE_INTERPOLATOR,
+            scaleInterp,
         )
         animation.addFloat(
             hotseat,
             HOTSEAT_SCALE_PROPERTY_FACTORY[SCALE_INDEX_WORKSPACE_STATE],
             fromSize,
             MAX_SIZE,
-            SCALE_INTERPOLATOR,
+            scaleInterp,
         )
 
         if (playAlphaReveal) {
@@ -210,33 +222,36 @@ class ScalingWorkspaceRevealAnim(
         // it using the animation of the whole of home.
         // We start by caching the final target position, as this is the base for the transforms.
         val originalTarget = RectF(windowTargetRect)
-        animation.addOnFrameListener {
-            val transformed = RectF(originalTarget)
+        // AuroraOS: PixelMotionSuite motion skip retarget for the fixed home-icon spring
+        if (!fixedHomeIcon) {
+            animation.addOnFrameListener {
+                val transformed = RectF(originalTarget)
 
-            // First we scale down using the same pivot as the workspace scale, so we find the
-            // correct position AND size.
-            transformed.transform(
-                Matrix().apply {
-                    setScale(workspace.scaleX, workspace.scaleY, workspace.pivotX, workspace.pivotY)
-                }
-            )
-            // Then we scale back up around the center of the current position. This is because the
-            // icon animation behaves poorly if it is given a target that is smaller than the size
-            // of the icon.
-            transformed.transform(
-                Matrix().apply {
-                    setScale(
-                        1 / workspace.scaleX,
-                        1 / workspace.scaleY,
-                        transformed.centerX(),
-                        transformed.centerY(),
-                    )
-                }
-            )
+                // First we scale down using the same pivot as the workspace scale, so we find the
+                // correct position AND size.
+                transformed.transform(
+                    Matrix().apply {
+                        setScale(workspace.scaleX, workspace.scaleY, workspace.pivotX, workspace.pivotY)
+                    }
+                )
+                // Then we scale back up around the center of the current position. This is because the
+                // icon animation behaves poorly if it is given a target that is smaller than the size
+                // of the icon.
+                transformed.transform(
+                    Matrix().apply {
+                        setScale(
+                            1 / workspace.scaleX,
+                            1 / workspace.scaleY,
+                            transformed.centerX(),
+                            transformed.centerY(),
+                        )
+                    }
+                )
 
-            if (transformed != windowTargetRect) {
-                windowTargetRect?.set(transformed)
-                siblingAnimation?.onTargetPositionChanged()
+                if (transformed != windowTargetRect) {
+                    windowTargetRect?.set(transformed)
+                    siblingAnimation?.onTargetPositionChanged()
+                }
             }
         }
 
@@ -297,6 +312,20 @@ class ScalingWorkspaceRevealAnim(
 
     fun start() {
         val animators = getAnimators()
+        // AuroraOS: PixelMotionSuite motion 100ms scale when paired with a fixed home-icon spring
+        if (fixedHomeIcon) {
+            for (child in animators.childAnimations) {
+                if (child is android.animation.ObjectAnimator) {
+                    val target = child.target
+                    if (
+                        (target === launcher.workspace || target === launcher.hotseat) &&
+                            child.interpolator is DecelerateInterpolator
+                    ) {
+                        child.duration = 100L
+                    }
+                }
+            }
+        }
         // Make sure to cache the current animation, so it can be properly interrupted.
         // TODO(b/367591368): ideally these animations would be refactored to be controlled
         //  centrally so each instances doesn't need to care about this coordination.

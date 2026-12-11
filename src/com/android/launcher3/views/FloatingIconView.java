@@ -24,6 +24,8 @@ import static com.android.launcher3.icons.BitmapInfo.FLAG_CUSTOM_SHAPE;
 import static com.android.launcher3.util.Executors.MODEL_EXECUTOR;
 import static com.android.launcher3.views.FloatingIconViewCompanion.setPropertiesVisible;
 
+import com.android.launcher3.pixelmotion.PixelIconLayers; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelMotionPrefs; // AuroraOS: PixelMotionSuite motion
 import android.animation.Animator;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -112,6 +114,10 @@ public class FloatingIconView extends FrameLayout implements
 
     private float mIconOffsetY;
 
+    // AuroraOS: PixelMotionSuite motion scratch/state for PixelIconLayers
+    private final float[] mPixelShapeOut = new float[1];
+    private boolean mPixelMotionFinishing;
+
     public FloatingIconView(Context context) {
         this(context, null);
     }
@@ -170,6 +176,18 @@ public class FloatingIconView extends FrameLayout implements
         // FIV hasn't fully laid out. During those frames, hide this FIV and continue drawing the
         // TaskView directly while transforming it in the place of this FIV. However, if we fade
         // the TaskView at all, we need to display this FIV regardless.
+        // AuroraOS: PixelMotionSuite motion layered icon: may force alpha/shape start so the fg/bg composite drives the reveal
+        if (PixelMotionPrefs.iconEnabled(mLauncher)) {
+            mPixelShapeOut[0] = shapeProgressStart;
+            alpha = PixelIconLayers.onFloatingUpdate(this, mClipIconView, alpha, rect, progress,
+                    shapeProgressStart, isOpening,
+                    mClipIconView.isAdaptiveIconForPixelMotion(),
+                    mClipIconView.isFolderIconForPixelMotion(),
+                    mClipIconView.getForegroundForPixelMotion(),
+                    mClipIconView.getBackgroundForPixelMotion(),
+                    mPixelShapeOut);
+            shapeProgressStart = mPixelShapeOut[0];
+        }
         setAlpha(isLaidOut() || taskViewDrawAlpha < 255 ? alpha : 0f);
         mClipIconView.update(rect, progress, shapeProgressStart, cornerRadius, isOpening, this,
                 mLauncher.getDeviceProfile(), taskViewDrawAlpha);
@@ -193,6 +211,11 @@ public class FloatingIconView extends FrameLayout implements
 
     @Override
     public void onAnimationEnd(Animator animator) {
+        // AuroraOS: PixelMotionSuite motion wait (bounded) for the landing foreground spring before really finishing
+        if (!mPixelMotionFinishing
+                && PixelIconLayers.shouldDeferAnimationEnd(this, mClipIconView, animator)) {
+            return;
+        }
         if (mLoadIconSignal != null) {
             mLoadIconSignal.cancel();
         }
@@ -497,6 +520,7 @@ public class FloatingIconView extends FrameLayout implements
 
     @Override
     public void fastFinish() {
+        PixelIconLayers.markFastFinish(mClipIconView); // AuroraOS: PixelMotionSuite motion cancel landing tail
         if (mFastFinishRunnable != null) {
             mFastFinishRunnable.run();
             mFastFinishRunnable = null;
@@ -560,6 +584,26 @@ public class FloatingIconView extends FrameLayout implements
 
     public void setOnTargetChangeListener(Runnable onTargetChangeListener) {
         mOnTargetChangeRunnable = onTargetChangeListener;
+    }
+
+    /** AuroraOS: PixelMotionSuite motion target rect of the original icon (read by PixelIconLayers). */
+    public RectF getPositionOutForPixelMotion() {
+        return mPositionOut;
+    }
+
+    /** AuroraOS: PixelMotionSuite motion the clip child that PixelIconLayers registers frames against. */
+    public ClipIconView getClipIconViewForPixelMotion() {
+        return mClipIconView;
+    }
+
+    /** AuroraOS: PixelMotionSuite motion completes a deferred end without re-entering the landing wait. */
+    public void onAnimationEndForPixelMotion(Animator animator) {
+        mPixelMotionFinishing = true;
+        try {
+            onAnimationEnd(animator);
+        } finally {
+            mPixelMotionFinishing = false;
+        }
     }
 
     /**
@@ -740,6 +784,8 @@ public class FloatingIconView extends FrameLayout implements
         mBadge = null;
         sRecycledFetchIconId = sFetchIconId;
         mIconLoadResult = null;
+        PixelIconLayers.clear(mClipIconView); // AuroraOS: PixelMotionSuite motion drop frame state, bump generation
+        PixelIconLayers.clearOpeningFade(this);
         mClipIconView.recycle();
         mBtvDrawable.setBackground(null);
         mFastFinishRunnable = null;

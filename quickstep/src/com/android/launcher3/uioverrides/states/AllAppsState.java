@@ -171,6 +171,15 @@ public class AllAppsState extends LauncherState {
             return super.getWorkspaceScrimColor(launcher);
         }
         int backgroundColor = Themes.getAttrColor(launcher, R.attr.allAppsScrimColor);
+        int pct = android.provider.Settings.Secure.getInt(
+                launcher.getContentResolver(), "launcher_drawer_scrim_alpha", 25);
+        pct = Math.max(0, Math.min(100, pct));
+        int scaledAlpha = Math.round(Color.alpha(backgroundColor) * (pct / 100f));
+        backgroundColor = Color.argb(
+                scaledAlpha,
+                Color.red(backgroundColor),
+                Color.green(backgroundColor),
+                Color.blue(backgroundColor));
         return new ScrimColors(backgroundColor, /* foregroundColor */ Color.TRANSPARENT);
     }
 }

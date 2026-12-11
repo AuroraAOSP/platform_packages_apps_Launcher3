@@ -5,7 +5,7 @@
     <string name="smartspacer_install_summary">获取天气、媒体和其他实时资讯卡片。</string>
     <string name="smartspacer_install_action">下载</string>
     <string name="at_a_glance_provider_title">资讯一览数据提供者</string>
-    <string name="at_a_glance_provider_uwu_launcher_summary">使用 uwuLauncher 内置的资讯。</string>
+    <string name="at_a_glance_provider_uwu_launcher_summary">使用 AuroraLauncher 内置的资讯。</string>
     <string name="at_a_glance_provider_smartspacer_summary">使用 Smartspacer 提供的卡片和实时资讯。</string>
     <string name="at_a_glance_title">资讯一览</string>
     <string name="at_a_glance_switch_title">使用资讯一览</string>
@@ -58,8 +58,8 @@
     <string name="settings_icons_section">图标外观</string>
     <string name="settings_dock_section">Dock 和搜索</string>
     <string name="version_info">版本信息</string>
-    <string name="launcher_release_name" translatable="false">uwuLauncher</string>
-    <string name="launcher_release_summary" translatable="false">uwuLauncher %1$s</string>
+    <string name="launcher_release_name" translatable="false">AuroraLauncher</string>
+    <string name="launcher_release_summary" translatable="false">AuroraLauncher %1$s</string>
     <string name="settings_search">搜索设置</string>
     <string name="settings_search_results">搜索结果</string>
     <string name="settings_search_no_results">没有匹配的设置</string>

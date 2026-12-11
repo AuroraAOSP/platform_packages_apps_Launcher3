@@ -69,6 +69,7 @@ import static com.android.systemui.shared.system.ActivityManagerWrapper.CLOSE_SY
 import static com.android.window.flags.Flags.betterDeskDeactivationInRecentsTransition;
 import static com.android.wm.shell.shared.ShellSharedConstants.KEY_EXTRA_SHELL_CAN_HAND_OFF_ANIMATION;
 
+import com.android.launcher3.pixelmotion.PixelHomeSpringController; // AuroraOS: PixelMotionSuite motion
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
@@ -118,6 +119,8 @@ import com.android.launcher3.LifecycleTracker;
 import com.android.launcher3.QuickstepTransitionManager;
 import com.android.launcher3.R;
 import com.android.launcher3.Utilities;
+import com.android.launcher3.pixelmotion.HomeFling; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelMotionPrefs; // AuroraOS: PixelMotionSuite motion
 import com.android.launcher3.anim.AnimationSuccessListener;
 import com.android.launcher3.anim.AnimatorPlaybackController;
 import com.android.launcher3.compat.AccessibilityManagerCompat;
@@ -1525,7 +1528,25 @@ public abstract class AbsSwipeUpHandler<
             return endTarget;
         }
 
-        return willGoToNewTask ? NEW_TASK : getHomeTarget();
+        GestureEndTarget endTarget = willGoToNewTask ? NEW_TASK : getHomeTarget();
+        // AuroraOS: PixelMotionSuite motion 15° diagonal NEW_TASK -> HOME (checklist §1.5)
+        if (PixelMotionPrefs.homeLandingEnabled(mContext)
+                && HomeFling.diagonalSwitch(endTarget, true /* fling */, false /* cancelled */,
+                        velocity.x, velocity.y, endVelocity,
+                        com.android.launcher3.pixelmotion.PrismMotionConfig.current().homeLanding.diagonalSlope)
+                && mContext.getResources().getConfiguration().orientation
+                        == android.content.res.Configuration.ORIENTATION_PORTRAIT
+                && mGestureState.getDisplayId() == 0
+                && !mGestureState.isHandlingAtomicEvent()
+                && !mGestureState.isTrackpadGesture()
+                && mDeviceState.isFullyGesturalNavMode()
+                && !mDeviceState.isHomeDisabled()) {
+            GestureEndTarget allowed = getHomeTarget();
+            if (allowed == HOME) {
+                return allowed;
+            }
+        }
+        return endTarget;
     }
 
     private GestureEndTarget calculateEndTargetForNonFling(
@@ -1610,6 +1631,10 @@ public abstract class AbsSwipeUpHandler<
         float currentShift = getCurrentShiftValue();
         final GestureEndTarget endTarget = calculateEndTarget(
                 velocityPxPerMs, endVelocityPxPerMs, isFling, isCancel, horizontalTouchSlopPassed);
+        // AuroraOS: PixelMotionSuite motion remember quick-home flings so the matching springs get the release direction
+        if (PixelMotionPrefs.iconEnabled(mContext)) {
+            PixelHomeSpringController.flings().decide(this, endTarget, isFling, isCancel);
+        }
         // Set the state, but don't notify until the animation completes
         mGestureState.setEndTarget(endTarget, false /* isAtomic */);
         mAnimationFactory.setEndTarget(endTarget);
@@ -1970,6 +1995,8 @@ public abstract class AbsSwipeUpHandler<
                     mSwipePipToHomeReleaseCheck = null;
                 }
                 windowAnim = createWindowAnimationToHome(start, homeAnimFactory);
+                // AuroraOS: PixelMotionSuite motion bind the springs created for the remembered quick-home fling
+                PixelHomeSpringController.flings().bind(this, windowAnim);
 
                 if (mHandOffAnimationToHome) {
                     handOffAnimation(velocityPxPerMs);
@@ -1995,6 +2022,13 @@ public abstract class AbsSwipeUpHandler<
                     continue;
                 }
                 DeviceProfile dp = mContainer == null ? null : mContainer.getDeviceProfile();
+                // AuroraOS: PixelMotionSuite motion publish drag progress for RectFSpringAnim.start (consumed once)
+                if (PixelMotionPrefs.iconEnabled(mContext)) {
+                    float pixelDragFraction = mTransitionDragLength > 0
+                            ? Math.min(1f, Math.abs(mCurrentDisplacement) / mTransitionDragLength)
+                            : 0f;
+                    PixelHomeSpringController.setNextDragFraction(pixelDragFraction);
+                }
                 windowAnimation.start(mContext, dp, velocityPxPerMs);
                 mRunningWindowAnim[i] = RunningWindowAnim.wrap(windowAnimation);
             }

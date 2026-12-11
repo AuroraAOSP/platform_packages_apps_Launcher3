@@ -5,8 +5,8 @@
     <string name="smartspacer_install_summary">Get weather, media, and other live information cards.</string>
     <string name="smartspacer_install_action">Download</string>
     <string name="at_a_glance_provider_title">At a Glance provider</string>
-    <string name="at_a_glance_provider_uwu_launcher" translatable="false">uwuLauncher</string>
-    <string name="at_a_glance_provider_uwu_launcher_summary">Use uwuLauncher’s built-in information.</string>
+    <string name="at_a_glance_provider_uwu_launcher" translatable="false">AuroraLauncher</string>
+    <string name="at_a_glance_provider_uwu_launcher_summary">Use AuroraLauncher’s built-in information.</string>
     <string name="at_a_glance_provider_smartspacer" translatable="false">Smartspacer</string>
     <string name="at_a_glance_provider_smartspacer_summary">Use cards and live information from Smartspacer.</string>
     <string name="at_a_glance_title">Show At a Glance</string>
@@ -92,8 +92,8 @@
     <string name="settings_icons_section">Icon appearance</string>
     <string name="settings_dock_section">Dock and search</string>
     <string name="version_info">Version information</string>
-    <string name="launcher_release_name" translatable="false">uwuLauncher</string>
-    <string name="launcher_release_summary" translatable="false">uwuLauncher %1$s</string>
+    <string name="launcher_release_name" translatable="false">AuroraLauncher</string>
+    <string name="launcher_release_summary" translatable="false">AuroraLauncher %1$s</string>
     <string name="settings_search">Search settings</string>
     <string name="settings_search_results">Search results</string>
     <string name="settings_search_no_results">No matching settings</string>
