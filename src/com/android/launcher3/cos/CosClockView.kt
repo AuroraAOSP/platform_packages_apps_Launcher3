@@ -141,6 +141,7 @@ object CosClock {
 class CosClockView(context: Context) : View(context) {
     private val digitPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val glass = PrismLauncherClockGlass()
+    private var glassActive = false
     private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
         syncGlassTransform()
         true
@@ -194,26 +195,31 @@ class CosClockView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         runCatching { viewTreeObserver.removeOnPreDrawListener(preDrawListener) }
+        glassActive = false
         glass.release()
         context.unregisterReceiver(ticker)
         super.onDetachedFromWindow()
     }
 
-    fun refreshGlassNow() {
-        syncGlassTransform()
+    fun refreshGlassNow(takeOver: Boolean = false) {
+        syncGlassTransform(takeOver)
         invalidate()
     }
 
-    private fun syncGlassTransform() {
+    private fun syncGlassTransform(takeOver: Boolean = false): Boolean {
         if (!digitsShown || width <= 0 || height <= 0 || visibility != VISIBLE) {
+            glassActive = false
             glass.hideOnly()
-            return
+            return false
         }
-        renderGlassDigits(pose())
+        val active = renderGlassDigits(pose(), takeOver)
+        glassActive = active
+        return active
     }
 
     private fun refresh() {
         CosClock.invalidateConfig()
+        PrismLauncherClockGlass.invalidateConfig()
         time = CosClock.time(context)
         date = SimpleDateFormat("d MMM EEE", Locale.getDefault()).format(Date())
         invalidate()
@@ -248,16 +254,18 @@ class CosClockView(context: Context) : View(context) {
         datePaint.alpha = (230 * dateAlpha).roundToInt()
         canvas.drawText(date, width / 2f, pose.top - dp(10f), datePaint)
         if (!digitsShown) {
+            glassActive = false
             glass.hideOnly()
             return
         }
-        val renderedGlass = renderGlassDigits(pose)
-        if (!renderedGlass) {
+        // Skip redundant per-frame glass render when onPreDraw already rendered it this frame.
+        if (glassActive) return
+        if (!syncGlassTransform()) {
             CosClock.draw(canvas, digitPaint, time, pose, tint, 1f)
         }
     }
 
-    private fun renderGlassDigits(pose: CosClock.Pose): Boolean {
+    private fun renderGlassDigits(pose: CosClock.Pose, takeOver: Boolean = false): Boolean {
         if (!PrismLauncherClockGlass.isEnabled(context)) {
             glass.release()
             return false
@@ -291,6 +299,7 @@ class CosClockView(context: Context) : View(context) {
             // z=1 is the value verified on device; the parameter is honoured now, but the default
             // stays at the verified ordering until a device pass can validate other values.
             layerZ = 1,
+            takeOver = takeOver,
         ) { maskCanvas ->
             CosClock.draw(maskCanvas, digitPaint, time, localPose, tint, 1f)
         }.also { rendered ->

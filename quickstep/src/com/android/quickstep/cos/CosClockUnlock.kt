@@ -45,6 +45,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
     private val failSafe = Runnable { finish() }
     private var flight: Flight? = null
     private val springs = ArrayList<SpringAnimation>()
+    private var dateAnimator: ValueAnimator? = null
     private var playing = false
 
     override fun prepareForUnlock(animateClock: Boolean, clockBounds: Rect, fontHeight: Int) {
@@ -164,6 +165,8 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
     }
 
     private fun stop() {
+        dateAnimator?.cancel()
+        dateAnimator = null
         springs.forEach { it.cancel() }
         springs.clear()
     }
@@ -277,6 +280,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
                 alpha = alpha,
                 contentKey = 31 * time.hashCode() + tint,
                 layerZ = 1,
+                takeOver = true,
             ) { maskCanvas ->
                 CosClock.draw(maskCanvas, maskPaint, time, localPose, tint, 1f)
             }
@@ -322,15 +326,18 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         }
 
         override fun land() {
-            // Render Home clock glass BEFORE removing flightGlass so handoff has 0-frame gap!
+            // Render Home clock glass with takeOver=true BEFORE removing flightGlass so handoff
+            // atomically transfers the active glass layer with 0-frame gap.
             clock.digitsShown = true
-            clock.refreshGlassNow()
+            clock.refreshGlassNow(takeOver = true)
             remove()
-            ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = DATE_FADE_MS
-                addUpdateListener { clock.dateAlpha = it.animatedValue as Float }
-                start()
-            }
+            dateAnimator?.cancel()
+            dateAnimator =
+                ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = DATE_FADE_MS
+                    addUpdateListener { clock.dateAlpha = it.animatedValue as Float }
+                    start()
+                }
         }
     }
 
@@ -378,6 +385,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
                     alpha = alpha,
                     contentKey = System.identityHashCode(face),
                     layerZ = 1,
+                    takeOver = true,
                 ) { maskCanvas ->
                     maskCanvas.drawBitmap(face, null, localDst, paint)
                 }
@@ -388,9 +396,10 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         }
 
         override fun land() {
-            // Render Home clock glass BEFORE removing flightGlass so handoff has 0-frame gap!
+            // Render Home clock glass with takeOver=true BEFORE removing flightGlass so handoff
+            // atomically transfers the active glass layer with 0-frame gap.
             widget?.setClockHidden(false)
-            widget?.refreshGlassNow()
+            widget?.refreshGlassNow(takeOver = true)
             remove()
         }
     }

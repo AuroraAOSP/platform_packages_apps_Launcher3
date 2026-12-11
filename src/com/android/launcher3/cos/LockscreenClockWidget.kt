@@ -151,9 +151,9 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
         if (!hidden) face.refreshGlassNow()
     }
 
-    fun refreshGlassNow() {
-        fluid?.refreshGlassNow()
-        face.refreshGlassNow()
+    fun refreshGlassNow(takeOver: Boolean = false) {
+        fluid?.refreshGlassNow(takeOver)
+        face.refreshGlassNow(takeOver)
     }
 
     fun clockRectIn(ancestor: View): Pair<RectF, Float>? {
@@ -205,12 +205,12 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
             super.onDetachedFromWindow()
         }
 
-        fun refreshGlassNow() {
-            syncGlassTransform()
+        fun refreshGlassNow(takeOver: Boolean = false) {
+            syncGlassTransform(takeOver)
             invalidate()
         }
 
-        private fun syncGlassTransform(): Boolean {
+        private fun syncGlassTransform(takeOver: Boolean = false): Boolean {
             glassActive = false
             val img = image ?: run {
                 glass.hideOnly()
@@ -248,6 +248,7 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
                 contentKey = System.identityHashCode(img),
                 // z=1 is the value verified on device; see CosClockView for the rationale.
                 layerZ = 1,
+                takeOver = takeOver,
             ) { maskCanvas ->
                 maskCanvas.drawBitmap(img, null, localDst, paint)
             }
