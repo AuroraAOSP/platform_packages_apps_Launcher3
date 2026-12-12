@@ -15,6 +15,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -37,7 +38,6 @@ import com.android.systemui.shared.system.smartspace.SmartspaceState
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.floor
-import kotlin.math.pow
 
 class CosClockUnlock(private val launcher: QuickstepLauncher) :
     ILauncherUnlockAnimationController.Stub() {
@@ -47,6 +47,8 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
     private val springs = ArrayList<SpringAnimation>()
     private var dateAnimator: ValueAnimator? = null
     private var playing = false
+    private var preparedAtMs = 0L
+    private var playStartedAtMs = 0L
 
     override fun prepareForUnlock(animateClock: Boolean, clockBounds: Rect, fontHeight: Int) {
         val bounds = Rect(clockBounds)
@@ -57,7 +59,19 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
     }
 
     override fun setUnlockAmount(amount: Float, forceIfAnimating: Boolean) {
-        main.post { if (amount >= 1f && (forceIfAnimating || !playing)) finish() }
+        main.post {
+            if (amount < 1f) return@post
+            val now = SystemClock.uptimeMillis()
+            // Critical: during fast biometric/swipe unlock, SystemUI often calls
+            // setUnlockAmount(1f, ...) immediately after prepareForUnlock() or right as
+            // playUnlockAnimation() starts. Do NOT abort an active or freshly-prepared clock
+            // flight before it gets to animate; let the spring finish naturally (guarded by FAIL_SAFE_MS).
+            if (flight != null) {
+                if (playing && now - playStartedAtMs < FLIGHT_PROTECT_MS) return@post
+                if (!playing && now - preparedAtMs < PREPARE_PROTECT_MS) return@post
+            }
+            if (forceIfAnimating || !playing) finish()
+        }
     }
 
     override fun playUnlockAnimation(unlocked: Boolean, duration: Long, startDelay: Long) {
@@ -92,6 +106,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
     private fun prepare(bounds: Rect?, fontHeight: Int) {
         stop()
         playing = false
+        preparedAtMs = SystemClock.uptimeMillis()
         content().forEach {
             it.scaleX = ZOOM
             it.scaleY = ZOOM
@@ -108,8 +123,6 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
                         FaceFlight(widget, bounds, widget.snapshot!!, small = fontHeight < 0)
                     } else StatusBarFlight(bounds, fontHeight)
                 } else {
-                    // User unlocked onto a Home page that does NOT have the clock widget:
-                    // smoothly shrink & fly the clock into the Status Bar clock position!
                     StatusBarFlight(bounds, fontHeight)
                 }
         }
@@ -120,6 +133,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
     private fun play() {
         stop()
         playing = true
+        playStartedAtMs = SystemClock.uptimeMillis()
         val params = CosClock.motionParams()
         val flight = flight
         val views = content()
@@ -155,6 +169,8 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         main.removeCallbacks(failSafe)
         stop()
         playing = false
+        preparedAtMs = 0L
+        playStartedAtMs = 0L
         content().forEach {
             it.scaleX = 1f
             it.scaleY = 1f
@@ -326,8 +342,6 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         }
 
         override fun land() {
-            // Render Home clock glass with takeOver=true BEFORE removing flightGlass so handoff
-            // atomically transfers the active glass layer with 0-frame gap.
             clock.digitsShown = true
             clock.refreshGlassNow(takeOver = true)
             remove()
@@ -396,19 +410,12 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         }
 
         override fun land() {
-            // Render Home clock glass with takeOver=true BEFORE removing flightGlass so handoff
-            // atomically transfers the active glass layer with 0-frame gap.
             widget?.setClockHidden(false)
             widget?.refreshGlassNow(takeOver = true)
             remove()
         }
     }
 
-    /**
-     * Off-page fallback flight: when the user unlocks onto a Home workspace page that does NOT
-     * contain the Home clock widget, smoothly shrinks & flies the unlocking clock into the Status
-     * Bar clock position (top-start) while melting cleanly into the status bar clock.
-     */
     private inner class StatusBarFlight(bounds: Rect, fontHeight: Int) : Flight(null, bounds) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val time = CosClock.time(launcher)
@@ -443,7 +450,6 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         override fun onDraw(canvas: Canvas) {
             val p = progress.coerceIn(0f, 1f)
             val pose = from.lerp(target, p)
-            // Melt smoothly into the real status bar clock during the final 35% of flight.
             val alpha = if (p <= 0.65f) 1f else (1f - (p - 0.65f) / 0.35f).coerceIn(0f, 1f)
             if (alpha <= 0.02f) {
                 flightGlass.hideOnly()
@@ -464,6 +470,8 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         const val ALPHA_RESPONSE = 0.2f
         const val DATE_FADE_MS = 200L
         const val FAIL_SAFE_MS = 2500L
+        const val PREPARE_PROTECT_MS = 350L
+        const val FLIGHT_PROTECT_MS = 450L
 
         fun force(to: Float, response: Float, bounce: Float) =
             forceWithDamping(to, response, (1f - bounce).coerceIn(0.5f, 1f))

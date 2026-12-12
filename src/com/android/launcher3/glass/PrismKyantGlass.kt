@@ -2,8 +2,7 @@
 /*
  * ROM-native single-pass HyperLight & Kyant0 Region Glass for Launcher3 surfaces:
  *   - Cross-window surfaces (Home QSB, Recents Dock) use native HWUI BackgroundBlurDrawable +
- *     SkiaRenderEngine single-pass Region Glass (ZERO extra SurfaceControls, 120Hz RenderThread
- *     coordinate lock, zero misalignment).
+ *     SkiaRenderEngine single-pass Region Glass (160B v2 contract aligned 1:1 with SystemUI QS).
  *   - Same-window surfaces (All Apps search bar) use View.setBackdropRenderEffect with dual-style
  *     Kyant0 / HyperLight AGSL shader.
  */
@@ -13,6 +12,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.RenderEffect
@@ -54,26 +54,27 @@ object PrismKyantGlass {
     }
 
     data class Optics(
-        val style: String = "kyant",
-        val refraction: Float = 0.48f,
-        val refractionHeightDp: Float = 24f,
-        val depthEffect: Float = 0.85f,
-        val blurRadiusDp: Float = 6f,
+        val style: String = "hyperlight",
+        val refraction: Float = 0.85f,
+        val refractionHeightDp: Float = 22f,
+        val depthEffect: Float = 0.45f,
+        val blurRadiusDp: Float = 14f,
         val edgeHighlight: Float = 0.50f,
-        val chromatic: Float = 0.12f,
-        val saturation: Float = 1.40f,
-        val lightAngleDeg: Float = 45f,
+        val chromatic: Float = 0.08f,
+        val saturation: Float = 1.35f,
+        val lightAngleDeg: Float = 235f,
         val cornerRadiusDp: Float = 28f,
         val tint: Int? = null,
         // HyperLight controls
-        val softGlow: Float = 0.38f,
-        val brightness: Float = 1.06f,
-        val reflection: Float = 0.32f,
-        val directionalLight: Float = 0.45f,
+        val softGlow: Float = 0.25f,
+        val brightness: Float = 1.05f,
+        val reflection: Float = 0.35f,
+        val directionalLight: Float = 0.55f,
         val innerTint: Int? = null,
-        val burn: Float = 0.18f,
+        val burn: Float = 0.10f,
         val borderThicknessDp: Float = 0.85f,
         val dynamicBorder: Boolean = true,
+        val blendStrength: Float = 0.35f,
     ) {
         val isHyperLight: Boolean
             get() = style.equals("hyperlight", ignoreCase = true)
@@ -120,7 +121,7 @@ object PrismKyantGlass {
     private val windowStamps = WeakHashMap<SurfaceControl, Long>()
     private val bindings = WeakHashMap<View, Binding>()
 
-    // Single-pass dual-style (Kyant0 + HyperLight) Region Glass shader for SkiaRenderEngine
+    // 160B v2 Region Glass shader aligned 1:1 with SystemUI PRISM_REGION_GLASS_SHADER.
     private val REGION_SHADER = """
         uniform shader inLayer;
         uniform float4 regionRect;
@@ -130,6 +131,9 @@ object PrismKyantGlass {
         uniform float4 tintColor;
         uniform float4 hlCore;
         uniform float4 hlBorder;
+        uniform float4 innerTint;
+        uniform float4 misc;
+        uniform float4 reserved;
 
         float sdRoundedRect(float2 coord, float2 halfSize, float radius) {
             float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
@@ -156,6 +160,48 @@ object PrismKyantGlass {
             return 1.0 - sqrt(1.0 - c * c);
         }
 
+        float3 blendOverlay(float3 b, float3 s) {
+            return float3(
+                b.r < 0.5 ? 2.0 * b.r * s.r : 1.0 - 2.0 * (1.0 - b.r) * (1.0 - s.r),
+                b.g < 0.5 ? 2.0 * b.g * s.g : 1.0 - 2.0 * (1.0 - b.g) * (1.0 - s.g),
+                b.b < 0.5 ? 2.0 * b.b * s.b : 1.0 - 2.0 * (1.0 - b.b) * (1.0 - s.b));
+        }
+
+        float3 blendColorDodge(float3 b, float3 s) {
+            return float3(
+                b.r <= 0.0 ? 0.0 : (s.r >= 1.0 ? 1.0 : min(1.0, b.r / (1.0 - s.r))),
+                b.g <= 0.0 ? 0.0 : (s.g >= 1.0 ? 1.0 : min(1.0, b.g / (1.0 - s.g))),
+                b.b <= 0.0 ? 0.0 : (s.b >= 1.0 ? 1.0 : min(1.0, b.b / (1.0 - s.b))));
+        }
+
+        float3 blendColorBurn(float3 b, float3 s) {
+            return float3(
+                b.r >= 1.0 ? 1.0 : (s.r <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b.r) / s.r)),
+                b.g >= 1.0 ? 1.0 : (s.g <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b.g) / s.g)),
+                b.b >= 1.0 ? 1.0 : (s.b <= 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b.b) / s.b)));
+        }
+
+        float3 applyBlendLayer(float3 base, float4 color, int mode) {
+            float3 blended = color.rgb;
+            if (mode == 1) blended = blendOverlay(base, color.rgb);
+            else if (mode == 2) blended = blendColorDodge(base, color.rgb);
+            else if (mode == 3) blended = blendColorBurn(base, color.rgb);
+            return mix(base, blended, color.a);
+        }
+
+        float3 hyperLightPalette(float3 base, float darkMode, float strength) {
+            float3 c = base;
+            if (darkMode >= 0.5) {
+                c = applyBlendLayer(c, float4(0.80, 0.80, 0.80, 0.78 * strength), 3);
+                c = applyBlendLayer(c, float4(0.322, 0.322, 0.322, 0.18 * strength), 0);
+            } else {
+                c = applyBlendLayer(c, float4(0.455, 0.455, 0.455, 0.90 * strength), 1);
+                c = applyBlendLayer(c, float4(0.322, 0.322, 0.322, 0.60 * strength), 2);
+                c = applyBlendLayer(c, float4(0.82, 0.82, 0.82, 0.20 * strength), 0);
+            }
+            return c;
+        }
+
         half4 main(float2 coord) {
             float2 origin = regionRect.xy;
             float2 size = max(regionRect.zw, float2(2.0));
@@ -165,8 +211,8 @@ object PrismKyantGlass {
 
             float refractionAmount = optics.x;
             float refractionHeight = clamp(optics.y, 4.0, min(halfSize.x, halfSize.y) * 0.92);
-            float depthEffect = optics.z;
-            float chromatic = optics.w;
+            float depthEffect = clamp(optics.z, 0.0, 1.0);
+            float chromatic = clamp(optics.w, 0.0, 1.0);
 
             float2 lightNormal = normalize(lightSat.xy);
             float saturation = lightSat.z;
@@ -177,81 +223,91 @@ object PrismKyantGlass {
             float sd = sdRoundedRect(centeredCoord, halfSize, radius);
             float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
             float2 sdGrad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
+            float insideDist = max(-sd, 0.0);
 
-            half4 color;
-            if (-sd >= refractionHeight || abs(refractionAmount) < 0.1) {
-                color = inLayer.eval(coord);
-            } else {
-                float clampedSd = min(sd, 0.0);
-                float d = circleMap(1.0 - -clampedSd / refractionHeight) * refractionAmount;
-                float centerLen = length(centeredCoord);
-                float2 radial = centerLen > 0.001 ? (centeredCoord / centerLen) : float2(0.0, -1.0);
-                float2 rawGrad = sdGrad + depthEffect * radial;
-                float rawLen = length(rawGrad);
-                float2 grad = rawLen > 0.0001 ? (rawGrad / rawLen) : sdGrad;
-                float2 refractedCoord = coord + d * grad;
-
-                if (chromatic > 0.002 && abs(d) > 0.25) {
-                    float dispersionIntensity = chromatic * ((centeredCoord.x * centeredCoord.y) / max(halfSize.x * halfSize.y, 1.0));
-                    float2 dispersedCoord = d * grad * dispersionIntensity;
-                    color = half4(0.0);
-                    half4 red    = inLayer.eval(refractedCoord + dispersedCoord);
-                    half4 orange = inLayer.eval(refractedCoord + dispersedCoord * (2.0 / 3.0));
-                    half4 yellow = inLayer.eval(refractedCoord + dispersedCoord * (1.0 / 3.0));
-                    half4 green  = inLayer.eval(refractedCoord);
-                    half4 cyan   = inLayer.eval(refractedCoord - dispersedCoord * (1.0 / 3.0));
-                    half4 blue   = inLayer.eval(refractedCoord - dispersedCoord * (2.0 / 3.0));
-                    half4 purple = inLayer.eval(refractedCoord - dispersedCoord);
-
-                    color.r = (red.r + orange.r + yellow.r) / half(3.5) + purple.r / half(7.0);
-                    color.g = orange.g / half(7.0) + (yellow.g + green.g + cyan.g) / half(3.5);
-                    color.b = (cyan.b + blue.b + purple.b) / half(3.0);
-                    color.a = half(1.0);
-                } else {
-                    color = inLayer.eval(refractedCoord);
-                }
+            float2 sampleCoord = coord;
+            float displacement = 0.0;
+            float2 radial = length(centeredCoord) > 0.001
+                ? (centeredCoord / length(centeredCoord)) : float2(0.0, -1.0);
+            float2 rawGrad = sdGrad + depthEffect * radial;
+            float2 refractionGrad = length(rawGrad) > 0.0001 ? normalize(rawGrad) : sdGrad;
+            if (-sd < refractionHeight && abs(refractionAmount) >= 0.1) {
+                displacement = circleMap(1.0 - insideDist / refractionHeight) * refractionAmount;
+                sampleCoord = coord + displacement * refractionGrad;
             }
 
-            half lum = dot(color.rgb, half3(0.213, 0.715, 0.072));
-            color.rgb = clamp(mix(half3(lum), color.rgb, half(saturation)), half3(0.0), half3(1.0));
+            half4 backdrop;
+            if (chromatic > 0.002 && abs(displacement) > 0.25) {
+                float dispersionIntensity = chromatic
+                    * ((centeredCoord.x * centeredCoord.y) / max(halfSize.x * halfSize.y, 1.0));
+                float2 disp = displacement * refractionGrad * dispersionIntensity;
+                half4 red    = inLayer.eval(sampleCoord + disp);
+                half4 orange = inLayer.eval(sampleCoord + disp * (2.0 / 3.0));
+                half4 yellow = inLayer.eval(sampleCoord + disp * (1.0 / 3.0));
+                half4 green  = inLayer.eval(sampleCoord);
+                half4 cyan   = inLayer.eval(sampleCoord - disp * (1.0 / 3.0));
+                half4 blue   = inLayer.eval(sampleCoord - disp * (2.0 / 3.0));
+                half4 purple = inLayer.eval(sampleCoord - disp);
+                backdrop = half4(0.0);
+                backdrop.r = (red.r + orange.r + yellow.r) / half(3.5) + purple.r / half(7.0);
+                backdrop.g = orange.g / half(7.0) + (yellow.g + green.g + cyan.g) / half(3.5);
+                backdrop.b = (cyan.b + blue.b + purple.b) / half(3.0);
+                backdrop.a = half(1.0);
+            } else {
+                backdrop = inLayer.eval(sampleCoord);
+            }
 
-            float insideDist = max(-sd, 0.0);
+            float3 color = float3(backdrop.rgb);
+            color = mix(float3(dot(color, float3(0.213, 0.715, 0.072))), color, saturation);
+
+            float darkMode = misc.x;
+            float normalWidth = max(misc.y, 1.0);
+            float bloomWidth = max(misc.z, 0.8);
+            float blendStrength = clamp(misc.w, 0.0, 1.0);
+            float dynamicBorder = hlBorder.z;
+            float edgeHighlight = clamp(hlBorder.x, 0.0, 1.0);
+
             if (styleMode >= 0.5) {
-                float softGlow = hlCore.x;
-                float reflection = hlCore.y;
-                float dirLight = hlCore.z;
-                float burn = hlCore.w;
-                float borderW = max(hlBorder.y, 1.0);
-                float dynBorder = hlBorder.z;
+                color = hyperLightPalette(color, darkMode, blendStrength);
+                color = clamp(color * brightness, float3(0.0), float3(1.0));
 
-                color.rgb = clamp(color.rgb * half(brightness), half3(0.0), half3(1.0));
                 float2 normPos = centeredCoord / max(halfSize, float2(1.0));
                 float radialGlow = clamp(1.0 - length(normPos * float2(0.85, 1.0)) * 0.72, 0.0, 1.0);
-                color.rgb = clamp(color.rgb + half3(softGlow * 0.16 * radialGlow), half3(0.0), half3(1.0));
+                color += float3(0.10 * hlCore.x * radialGlow);
 
-                float reflGrad = clamp(dot(normPos, -lightNormal) * 0.5 + 0.5, 0.0, 1.0);
-                float reflBand = smoothstep(0.35, 1.0, reflGrad) * reflection * 0.22;
-                color.rgb = clamp(color.rgb + half3(reflBand), half3(0.0), half3(1.0));
+                float sheen = clamp(dot(normPos, -lightNormal) * 0.5 + 0.5, 0.0, 1.0);
+                color += float3(0.10 * hlCore.y * smoothstep(0.25, 1.0, sheen));
 
-                color.rgb = mix(color.rgb, tintColor.rgb, half(tintColor.a));
-                if (burn > 0.005) {
-                    half3 burned = clamp(color.rgb * half(1.0 + burn * 0.35) + half3(burn * 0.05), half3(0.0), half3(1.0));
-                    color.rgb = mix(color.rgb, burned, half(burn * 0.65));
-                }
+                color = mix(color, float3(tintColor.rgb), clamp(tintColor.a, 0.0, 1.0));
+                float centerMask = clamp(1.0 - length(normPos), 0.0, 1.0);
+                color = mix(color, float3(innerTint.rgb),
+                            clamp(innerTint.a, 0.0, 1.0) * (0.35 + 0.65 * centerMask));
 
-                float rimMask = 1.0 - smoothstep(0.0, borderW * 1.6, insideDist);
-                float directionalFactor = dynBorder >= 0.5
-                    ? (0.28 + 0.72 * abs(dot(sdGrad, lightNormal)))
-                    : 0.65;
-                color.rgb = clamp(color.rgb + half3(directionalFactor * dirLight * rimMask * 0.75), half3(0.0), half3(1.0));
+                float burn = clamp(hlCore.w, 0.0, 1.0);
+                color = clamp(color + float3(burn * 0.35 * smoothstep(0.38, 1.0, color)),
+                              float3(0.0), float3(1.0));
+
+                float2 light2 = dynamicBorder >= 0.5
+                    ? float2(lightNormal.x * 0.85 - lightNormal.y * 0.53,
+                             lightNormal.x * 0.53 + lightNormal.y * 0.85)
+                    : float2(0.47, 0.88);
+                float rim = 1.0 - smoothstep(0.0, normalWidth * 1.35, insideDist);
+                float bloom = 1.0 - smoothstep(0.0, max(bloomWidth * 4.0, normalWidth * 1.8), insideDist);
+                float lobe1 = pow(max(dot(sdGrad, lightNormal), 0.0), 1.2) * 0.60;
+                float lobe2 = pow(max(dot(sdGrad, light2), 0.0), 1.6) * 0.35;
+                float rimIntensity = clamp(hlCore.z, 0.0, 1.0)
+                    * (rim * (lobe1 + lobe2) + bloom * 0.05);
+                color += float3(rimIntensity);
+                color += float3(reserved.x * 0.02 * rim);
             } else {
-                color.rgb = mix(color.rgb, tintColor.rgb, half(tintColor.a));
-                float edgeHighlight = hlBorder.x;
-                float rimMask = 1.0 - smoothstep(0.0, 2.0, insideDist);
-                float hIntensity = abs(dot(sdGrad, lightNormal)) * edgeHighlight * rimMask;
-                color.rgb = clamp(color.rgb + half3(hIntensity), half3(0.0), half3(1.0));
+                color = mix(color, float3(tintColor.rgb), clamp(tintColor.a, 0.0, 1.0));
+                float rim = 1.0 - smoothstep(0.0, max(normalWidth * 1.9, 2.0), insideDist);
+                float lobe = pow(abs(dot(sdGrad, lightNormal)), 1.0);
+                color += float3(edgeHighlight * lobe * rim * 0.72);
             }
-            return half4(color.rgb, half(1.0));
+
+            color = clamp(color, float3(0.0), float3(1.0));
+            return half4(half3(color), half(1.0));
         }
     """.trimIndent()
 
@@ -440,7 +496,10 @@ object PrismKyantGlass {
         val windowSc = view.viewRootImpl?.surfaceControl ?: return
         if (!windowSc.isValid) return
         val density = view.resources.displayMetrics.density
-        val stamp = 31L * optics.hashCode() + (density * 100f).roundToInt()
+        val darkMode = (view.context.resources.configuration.uiMode
+            and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val stamp = 31L * optics.hashCode() + (density * 100f).roundToInt() +
+            (if (darkMode) 7L else 0L)
         synchronized(windowStamps) {
             if (windowStamps[windowSc] == stamp) return
         }
@@ -454,52 +513,75 @@ object PrismKyantGlass {
 
         val isHl = optics.isHyperLight
         val refractionHeightPx = (optics.refractionHeightDp * density).coerceIn(6f * density, 64f * density)
-        val refractionAmountPx = -(42f * density * optics.refraction).coerceIn(0f, 56f * density)
+        val refractionAmountPx = -(48f * density * optics.refraction).coerceIn(0f, 64f * density)
         val angleRad = Math.toRadians(optics.lightAngleDeg.toDouble())
-        val activeTint = if (isHl) (optics.innerTint ?: optics.tint) else optics.tint
-        val tintAlpha = if (activeTint == null) {
-            if (isHl) 0.08f else 0.05f
+        val baseTint = optics.tint
+        val tintAlpha = if (baseTint == null) {
+            if (isHl) 0f else 0.05f
         } else {
-            (Color.alpha(activeTint) / 255f).coerceIn(0f, 0.45f)
+            (Color.alpha(baseTint) / 255f).coerceIn(0f, 0.45f)
         }
-        val tintR = if (activeTint == null) 1f else Color.red(activeTint) / 255f
-        val tintG = if (activeTint == null) 1f else Color.green(activeTint) / 255f
-        val tintB = if (activeTint == null) 1f else Color.blue(activeTint) / 255f
+        val tintR = if (baseTint == null) 1f else Color.red(baseTint) / 255f
+        val tintG = if (baseTint == null) 1f else Color.green(baseTint) / 255f
+        val tintB = if (baseTint == null) 1f else Color.blue(baseTint) / 255f
+        val inner = if (isHl) optics.innerTint else null
+        val innerAlpha = if (inner == null) 0f else (Color.alpha(inner) / 255f).coerceIn(0f, 1f)
+        val innerR = if (inner == null) 1f else Color.red(inner) / 255f
+        val innerG = if (inner == null) 1f else Color.green(inner) / 255f
+        val innerB = if (inner == null) 1f else Color.blue(inner) / 255f
+        val borderWidthPx = (if (isHl) optics.borderThicknessDp else 0.75f) * density
 
-        // v2 region-glass contract: SkiaRenderEngine only takes the per-region AGSL path for
-        // >=160-byte uniforms; keep the 7 classic float4 then pad innerTint/misc/reserved.
         val uniforms = ByteBuffer.allocate(160).order(ByteOrder.nativeOrder())
+            // regionRect (0..3)
             .putFloat(REGION_GLASS_MAGIC)
             .putFloat(0f)
             .putFloat(0f)
             .putFloat(0f)
+            // regionMeta (4..7)
             .putFloat(0f)
             .putFloat(1f)
             .putFloat(0f)
             .putFloat(if (isHl) 1f else 0f)
+            // optics (8..11)
             .putFloat(refractionAmountPx)
             .putFloat(refractionHeightPx)
-            .putFloat(optics.depthEffect)
+            .putFloat(optics.depthEffect.coerceIn(0f, 1f))
             .putFloat(optics.chromatic.coerceIn(0f, 0.5f))
+            // lightSat (12..15)
             .putFloat(cos(angleRad).toFloat())
             .putFloat(sin(angleRad).toFloat())
-            .putFloat(optics.saturation)
-            .putFloat(optics.brightness)
+            .putFloat(optics.saturation.coerceIn(0.5f, 2f))
+            .putFloat(optics.brightness.coerceIn(0.6f, 1.6f))
+            // tintColor (16..19)
             .putFloat(tintR)
             .putFloat(tintG)
             .putFloat(tintB)
             .putFloat(tintAlpha)
-            .putFloat(optics.softGlow)
-            .putFloat(optics.reflection)
-            .putFloat(optics.directionalLight)
-            .putFloat(optics.burn)
-            .putFloat(optics.edgeHighlight)
-            .putFloat(optics.borderThicknessDp * density)
+            // hlCore (20..23)
+            .putFloat(optics.softGlow.coerceIn(0f, 1f))
+            .putFloat(optics.reflection.coerceIn(0f, 1f))
+            .putFloat(optics.directionalLight.coerceIn(0f, 1f))
+            .putFloat(optics.burn.coerceIn(0f, 1f))
+            // hlBorder (24..27)
+            .putFloat(optics.edgeHighlight.coerceIn(0f, 1f))
+            .putFloat(borderWidthPx)
             .putFloat(if (optics.dynamicBorder) 1f else 0f)
-            .putFloat(tintAlpha)
-            // innerTint (r,g,b,a) + misc (darkMode, normalWidth, bloomWidth, blendStrength)
-            // + reserved: zero-filled to reach the v2 160-byte uniform size.
-            .put(ByteArray(48))
+            .putFloat(innerAlpha)
+            // innerTint (28..31)
+            .putFloat(innerR)
+            .putFloat(innerG)
+            .putFloat(innerB)
+            .putFloat(innerAlpha)
+            // misc (32..35)
+            .putFloat(if (darkMode) 1f else 0f)
+            .putFloat(borderWidthPx)
+            .putFloat(0.8f * density)
+            .putFloat(if (isHl) optics.blendStrength.coerceIn(0f, 1f) else 0f)
+            // reserved (36..39)
+            .putFloat(0f)
+            .putFloat(0f)
+            .putFloat(0f)
+            .putFloat(0f)
             .array()
 
         runCatching {
@@ -699,6 +781,7 @@ object PrismKyantGlass {
             burn = if (obj.has("burn") && !obj.isNull("burn")) obj.optDouble("burn").toFloat().coerceIn(0f, 1f) else base.burn,
             borderThicknessDp = if (obj.has("borderThicknessDp") && !obj.isNull("borderThicknessDp")) obj.optDouble("borderThicknessDp").toFloat().coerceIn(0.25f, 2.5f) else base.borderThicknessDp,
             dynamicBorder = if (obj.has("dynamicBorder") && !obj.isNull("dynamicBorder")) obj.optBoolean("dynamicBorder") else base.dynamicBorder,
+            blendStrength = if (obj.has("blendStrength") && !obj.isNull("blendStrength")) obj.optDouble("blendStrength").toFloat().coerceIn(0f, 1f) else base.blendStrength,
         )
     }
 
