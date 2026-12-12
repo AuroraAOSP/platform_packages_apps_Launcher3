@@ -21,6 +21,9 @@ import android.util.Log
 import android.view.Surface
 import android.view.SurfaceControl
 import android.view.View
+import com.android.launcher3.AbstractFloatingView
+import com.android.launcher3.Launcher
+import com.android.launcher3.LauncherState
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -54,6 +57,9 @@ class PrismLauncherClockGlass {
         @Suppress("UNUSED_PARAMETER") contentKey: Int,
         layerZ: Int = -1,
         takeOver: Boolean = false,
+        scaleX: Float = 1f,
+        scaleY: Float = 1f,
+        clipRect: Rect? = null,
         drawMask: (Canvas) -> Unit,
     ): Boolean {
         val a = alpha.coerceIn(0f, 1f)
@@ -116,7 +122,15 @@ class PrismLauncherClockGlass {
         val darkMode = (hostView.context.resources.configuration.uiMode
             and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val applied = applyLayer(
-            boundsInSurface, a, opt, hostView.resources.displayMetrics.density, layerZ, darkMode
+            boundsInSurface,
+            a,
+            opt,
+            hostView.resources.displayMetrics.density,
+            layerZ,
+            darkMode,
+            scaleX.coerceAtLeast(0.01f),
+            scaleY.coerceAtLeast(0.01f),
+            clipRect,
         )
         if (!applied) {
             noteFailure("layer transaction")
@@ -195,6 +209,9 @@ class PrismLauncherClockGlass {
         density: Float,
         layerZ: Int,
         darkMode: Boolean,
+        scaleX: Float,
+        scaleY: Float,
+        clipRect: Rect?,
     ): Boolean {
         val sc = glyphLayer ?: return false
         val token = shader ?: SurfaceControl.registerShader(NAME, GLYPH_SHADER)?.also { shader = it }
@@ -202,6 +219,20 @@ class PrismLauncherClockGlass {
         return runCatching {
             val w = bounds.width()
             val h = bounds.height()
+            val crop = if (clipRect != null) {
+                Rect(
+                    clipRect.left.coerceIn(0, w),
+                    clipRect.top.coerceIn(0, h),
+                    clipRect.right.coerceIn(0, w),
+                    clipRect.bottom.coerceIn(0, h),
+                )
+            } else {
+                Rect(0, 0, w, h)
+            }
+            if (crop.width() < 2 || crop.height() < 2) {
+                hideOnly()
+                return false
+            }
             val blurPx = (opt.blurRadiusDp * density * 0.65f).roundToInt().coerceAtLeast(0)
             val refractionHeight = (opt.refractionHeightDp * density * 0.5f)
                 .coerceIn(4f * density, 22f * density)
@@ -272,8 +303,8 @@ class PrismLauncherClockGlass {
             val tx = SurfaceControl.Transaction()
             tx.setLayer(sc, layerZ)
                 .setPosition(sc, bounds.left.toFloat(), bounds.top.toFloat())
-                .setMatrix(sc, 1f, 0f, 0f, 1f)
-                .setCrop(sc, Rect(0, 0, w, h))
+                .setMatrix(sc, scaleX, 0f, 0f, scaleY)
+                .setCrop(sc, crop)
                 .setBackgroundBlurRadius(sc, blurPx)
                 .setPostProcess(sc, token, uniforms, SurfaceControl.Transaction.SAMPLE_BEHIND)
                 .setAlpha(sc, alpha)
@@ -318,6 +349,37 @@ class PrismLauncherClockGlass {
         private const val SNAPSHOT_INTERVAL_MS = 400L
         @Volatile private var lastSnapshotMs = 0L
         private val lastSnapshotRect = Rect()
+
+        /**
+         * Returns true only when it is safe to show the `z = 1` clock glass overlay on top of the
+         * Launcher window: Launcher must be in [LauncherState.NORMAL] (not AllApps, Overview, or
+         * SpringLoaded widget-edit mode), with no floating view open (folders, popups, resize
+         * frames) and no active drag operation. Otherwise the clock falls back cleanly to in-view
+         * canvas drawing so drawers/folders/resize handles naturally cover it.
+         */
+        @JvmStatic
+        fun shouldShowHomeClockGlass(view: View): Boolean {
+            if (!view.isAttachedToWindow || !view.isShown) return false
+            val launcher = runCatching { Launcher.getLauncher(view.context) }.getOrNull() ?: return true
+            if (!launcher.isInState(LauncherState.NORMAL)) return false
+            if (AbstractFloatingView.getTopOpenView(launcher) != null) return false
+            if (launcher.dragController?.isDragging == true) return false
+            return true
+        }
+
+        /** Returns the accumulated `(scaleX, scaleY)` of [view] and all its ancestor views. */
+        @JvmStatic
+        fun effectiveScale(view: View): Pair<Float, Float> {
+            var sx = 1f
+            var sy = 1f
+            var v: View? = view
+            while (v != null) {
+                sx *= v.scaleX
+                sy *= v.scaleY
+                v = v.parent as? View
+            }
+            return sx.coerceAtLeast(0.01f) to sy.coerceAtLeast(0.01f)
+        }
 
         @JvmStatic
         fun publishSnapshot(view: View, rectInSurface: Rect) {

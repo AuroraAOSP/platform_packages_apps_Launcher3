@@ -172,6 +172,7 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
     private class FaceView(context: Context) : View(context) {
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         private val glass = PrismLauncherClockGlass()
+        private val visibleRect = Rect()
         private var glassActive = false
         private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
             syncGlassTransform()
@@ -224,35 +225,56 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
                 glass.hideOnly()
                 return false
             }
+            if (!takeOver && !PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
+                glass.hideOnly()
+                return false
+            }
             val effAlpha = PrismLauncherClockGlass.effectiveAlpha(this)
-            if (effAlpha <= 0.02f || !PrismLauncherClockGlass.isEnabled(context)) {
+            if (effAlpha <= 0.02f || !PrismLauncherClockGlass.isEnabled(context) ||
+                !getGlobalVisibleRect(visibleRect) ||
+                visibleRect.width() < 8 || visibleRect.height() < 8
+            ) {
                 glass.hideOnly()
                 return false
             }
+            val (sx, sy) = PrismLauncherClockGlass.effectiveScale(this)
             val loc = IntArray(2).also { getLocationInSurface(it) }
-            val rect = Rect(
-                floor(loc[0] + dst.left).toInt(),
-                floor(loc[1] + dst.top).toInt(),
-                ceil(loc[0] + dst.right).toInt(),
-                ceil(loc[1] + dst.bottom).toInt(),
-            )
-            if (rect.width() <= 0 || rect.height() <= 0) {
+            val bufW = ceil(dst.width()).toInt()
+            val bufH = ceil(dst.height()).toInt()
+            if (bufW < 8 || bufH < 8) {
                 glass.hideOnly()
                 return false
             }
-            val localDst = RectF(0f, 0f, rect.width().toFloat(), rect.height().toFloat())
+            val surfLeft = floor(loc[0] + dst.left * sx).toInt()
+            val surfTop = floor(loc[1] + dst.top * sy).toInt()
+            val rect = Rect(surfLeft, surfTop, surfLeft + bufW, surfTop + bufH)
+
+            val clipL = floor((visibleRect.left - surfLeft) / sx).toInt().coerceIn(0, bufW)
+            val clipT = floor((visibleRect.top - surfTop) / sy).toInt().coerceIn(0, bufH)
+            val clipR = ceil((visibleRect.right - surfLeft) / sx).toInt().coerceIn(clipL, bufW)
+            val clipB = ceil((visibleRect.bottom - surfTop) / sy).toInt().coerceIn(clipT, bufH)
+            if (clipR - clipL < 8 || clipB - clipT < 8) {
+                glass.hideOnly()
+                return false
+            }
+            val localClip = Rect(clipL, clipT, clipR, clipB)
+            val localDst = RectF(0f, 0f, bufW.toFloat(), bufH.toFloat())
             val active = glass.render(
                 hostView = this,
                 boundsInSurface = rect,
                 alpha = effAlpha,
                 contentKey = System.identityHashCode(img),
-                // z=1 is the value verified on device; see CosClockView for the rationale.
                 layerZ = 1,
                 takeOver = takeOver,
+                scaleX = sx,
+                scaleY = sy,
+                clipRect = localClip,
             ) { maskCanvas ->
                 maskCanvas.drawBitmap(img, null, localDst, paint)
             }
-            if (active) PrismLauncherClockGlass.publishSnapshot(this, rect)
+            if (active && sx > 0.95f && sy > 0.95f && clipL == 0 && clipR == bufW) {
+                PrismLauncherClockGlass.publishSnapshot(this, rect)
+            }
             glassActive = active
             return active
         }
