@@ -62,10 +62,6 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         main.post {
             if (amount < 1f) return@post
             val now = SystemClock.uptimeMillis()
-            // Critical: during fast biometric/swipe unlock, SystemUI often calls
-            // setUnlockAmount(1f, ...) immediately after prepareForUnlock() or right as
-            // playUnlockAnimation() starts. Do NOT abort an active or freshly-prepared clock
-            // flight before it gets to animate; let the spring finish naturally (guarded by FAIL_SAFE_MS).
             if (flight != null) {
                 if (playing && now - playStartedAtMs < FLIGHT_PROTECT_MS) return@post
                 if (!playing && now - preparedAtMs < PREPARE_PROTECT_MS) return@post
@@ -95,8 +91,12 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         if (rect != null) {
             val origin = IntArray(2).also { launcher.dragLayer.getLocationOnScreen(it) }
             rect.offset(origin[0].toFloat(), origin[1].toFloat())
-            state.boundsOnScreen = Rect().also { rect.roundOut(it) }
+            val screenRect = Rect().also { rect.roundOut(it) }
+            state.boundsOnScreen = screenRect
             state.visibleOnScreen = true
+            PrismLauncherClockGlass.publishScreenSnapshot(launcher, screenRect)
+        } else {
+            PrismLauncherClockGlass.publishScreenSnapshot(launcher, null)
         }
         SystemUiProxy.INSTANCE.get(launcher).notifySysuiSmartspaceStateUpdated(state)
     }
@@ -121,7 +121,11 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
                     if (fontHeight > 0 && widget.fluid != null) FluidFlight(widget, bounds, fontHeight)
                     else if (fontHeight <= 0 && widget.fluid == null && widget.snapshot != null) {
                         FaceFlight(widget, bounds, widget.snapshot!!, small = fontHeight < 0)
-                    } else StatusBarFlight(bounds, fontHeight)
+                    } else if (widget.fluid != null) {
+                        FluidFlight(widget, bounds, if (fontHeight > 0) fontHeight else 330)
+                    } else {
+                        StatusBarFlight(bounds, fontHeight)
+                    }
                 } else {
                     StatusBarFlight(bounds, fontHeight)
                 }
@@ -203,13 +207,24 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         ) to scale / zoom
     }
 
-    private fun landingClock(): LockscreenClockWidgetView? {
-        val workspace = launcher.workspace ?: return null
-        if (!launcher.isInState(LauncherState.NORMAL)) return null
-        val page = workspace.getPageAt(workspace.nextPage) as? CellLayout ?: return null
-        val children = page.shortcutsAndWidgets
+    private fun findWidgetOnPage(page: CellLayout?): LockscreenClockWidgetView? {
+        val children = page?.shortcutsAndWidgets ?: return null
         for (i in 0 until children.childCount) {
             (children.getChildAt(i) as? LockscreenClockWidgetView)?.let { return it }
+        }
+        return null
+    }
+
+    private fun landingClock(): LockscreenClockWidgetView? {
+        val workspace = launcher.workspace ?: return null
+        val stateOk = launcher.isInState(LauncherState.NORMAL) ||
+            launcher.stateManager?.targetState == LauncherState.NORMAL
+        if (!stateOk) return null
+        val candidatePages = linkedSetOf(workspace.nextPage, workspace.currentPage, 0)
+        for (idx in candidatePages) {
+            if (idx in 0 until workspace.pageCount) {
+                findWidgetOnPage(workspace.getPageAt(idx) as? CellLayout)?.let { return it }
+            }
         }
         return null
     }
@@ -344,7 +359,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         override fun land() {
             clock.digitsShown = true
             clock.refreshGlassNow(takeOver = true)
-            remove()
+            postOnAnimation { remove() }
             dateAnimator?.cancel()
             dateAnimator =
                 ValueAnimator.ofFloat(0f, 1f).apply {
@@ -412,7 +427,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         override fun land() {
             widget?.setClockHidden(false)
             widget?.refreshGlassNow(takeOver = true)
-            remove()
+            postOnAnimation { remove() }
         }
     }
 
@@ -470,8 +485,8 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         const val ALPHA_RESPONSE = 0.2f
         const val DATE_FADE_MS = 200L
         const val FAIL_SAFE_MS = 2500L
-        const val PREPARE_PROTECT_MS = 350L
-        const val FLIGHT_PROTECT_MS = 450L
+        const val PREPARE_PROTECT_MS = 400L
+        const val FLIGHT_PROTECT_MS = 600L
 
         fun force(to: Float, response: Float, bounce: Float) =
             forceWithDamping(to, response, (1f - bounce).coerceIn(0.5f, 1f))

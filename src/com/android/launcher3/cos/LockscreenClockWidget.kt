@@ -212,42 +212,55 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
         }
 
         private fun syncGlassTransform(takeOver: Boolean = false): Boolean {
+            val prev = glassActive
             glassActive = false
             val img = image ?: run {
                 glass.hideOnly()
+                if (prev) invalidate()
                 return false
             }
             val dst = imageRect() ?: run {
                 glass.hideOnly()
+                if (prev) invalidate()
                 return false
             }
             if (visibility != VISIBLE) {
                 glass.hideOnly()
-                return false
-            }
-            if (!takeOver && !PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
-                glass.hideOnly()
+                if (prev) invalidate()
                 return false
             }
             val effAlpha = PrismLauncherClockGlass.effectiveAlpha(this)
-            if (effAlpha <= 0.02f || !PrismLauncherClockGlass.isEnabled(context) ||
-                !getGlobalVisibleRect(visibleRect) ||
-                visibleRect.width() < 8 || visibleRect.height() < 8
-            ) {
-                glass.hideOnly()
-                return false
-            }
+            val isVis = effAlpha > 0.02f && getGlobalVisibleRect(visibleRect) &&
+                visibleRect.width() >= 8 && visibleRect.height() >= 8
             val (sx, sy) = PrismLauncherClockGlass.effectiveScale(this)
             val loc = IntArray(2).also { getLocationInSurface(it) }
             val bufW = ceil(dst.width()).toInt()
             val bufH = ceil(dst.height()).toInt()
             if (bufW < 8 || bufH < 8) {
                 glass.hideOnly()
+                if (prev) invalidate()
                 return false
             }
             val surfLeft = floor(loc[0] + dst.left * sx).toInt()
             val surfTop = floor(loc[1] + dst.top * sy).toInt()
             val rect = Rect(surfLeft, surfTop, surfLeft + bufW, surfTop + bufH)
+
+            // Always publish snapshot while visible on Home so screen-off return-flight works
+            // regardless of whether glass is enabled.
+            if (isVis && sx > 0.95f && sy > 0.95f && PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
+                PrismLauncherClockGlass.publishSnapshot(this, rect)
+            }
+
+            if (!takeOver && !PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
+                glass.hideOnly()
+                if (prev) invalidate()
+                return false
+            }
+            if (!isVis || !PrismLauncherClockGlass.isEnabled(context)) {
+                glass.hideOnly()
+                if (prev) invalidate()
+                return false
+            }
 
             val clipL = floor((visibleRect.left - surfLeft) / sx).toInt().coerceIn(0, bufW)
             val clipT = floor((visibleRect.top - surfTop) / sy).toInt().coerceIn(0, bufH)
@@ -255,6 +268,7 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
             val clipB = ceil((visibleRect.bottom - surfTop) / sy).toInt().coerceIn(clipT, bufH)
             if (clipR - clipL < 8 || clipB - clipT < 8) {
                 glass.hideOnly()
+                if (prev) invalidate()
                 return false
             }
             val localClip = Rect(clipL, clipT, clipR, clipB)
@@ -272,10 +286,8 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
             ) { maskCanvas ->
                 maskCanvas.drawBitmap(img, null, localDst, paint)
             }
-            if (active && sx > 0.95f && sy > 0.95f && clipL == 0 && clipR == bufW) {
-                PrismLauncherClockGlass.publishSnapshot(this, rect)
-            }
             glassActive = active
+            if (prev != active) invalidate()
             return active
         }
 

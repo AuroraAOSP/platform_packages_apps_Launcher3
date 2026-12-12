@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /*
- * ROM-native single-pass dual-style (Kyant0 + QS-aligned HyperLight) liquid glass for Launcher3
- * Home Clock Widget & Unlock Flight (`CosClockView`, `LockscreenClockWidgetView.FaceView`,
- * `CosClockUnlock`).
+ * ROM-native single-pass dual-style (Kyant0 + QS-aligned HyperLight) 3-ring bevel liquid glass
+ * for Launcher3 Home Clock Widget & Unlock Flight (`CosClockView`,
+ * `LockscreenClockWidgetView.FaceView`, `CosClockUnlock`).
  */
 package com.android.launcher3.glass
 
@@ -45,11 +45,6 @@ class PrismLauncherClockGlass {
     private val giveUp: Boolean
         get() = consecutiveFailures >= MAX_CONSECUTIVE_FAILURES
 
-    /**
-     * Renders the clock as real-scene liquid glass (Kyant0 or QS-aligned HyperLight).
-     * Pass [takeOver] = true during unlock landing handoff so the home clock atomically takes over
-     * the glass layer before the flight glass is removed (zero-frame gap).
-     */
     fun render(
         hostView: View,
         boundsInSurface: Rect,
@@ -112,7 +107,7 @@ class PrismLauncherClockGlass {
             }
             true
         }.onFailure {
-            Log.w(TAG, "Launcher clock mask render failed", it)
+            Log.e(TAG, "Launcher clock mask render failed", it)
         }.getOrDefault(false)
         if (!maskOk) {
             noteFailure("mask render")
@@ -168,7 +163,7 @@ class PrismLauncherClockGlass {
 
     private fun noteFailure(what: String) {
         consecutiveFailures++
-        Log.w(TAG, "launcher clock glass failure ($what) count=$consecutiveFailures")
+        Log.e(TAG, "launcher clock glass failure ($what) count=$consecutiveFailures")
     }
 
     private fun ensureLayer(parentSc: SurfaceControl, w: Int, h: Int): Boolean {
@@ -191,7 +186,7 @@ class PrismLauncherClockGlass {
             bufferH = needH
             true
         }.onFailure {
-            Log.w(TAG, "Launcher clock layer creation failed", it)
+            Log.e(TAG, "Launcher clock layer creation failed", it)
             noteFailure("layer creation")
         }.getOrDefault(false)
     }
@@ -214,8 +209,14 @@ class PrismLauncherClockGlass {
         clipRect: Rect?,
     ): Boolean {
         val sc = glyphLayer ?: return false
-        val token = shader ?: SurfaceControl.registerShader(NAME, GLYPH_SHADER)?.also { shader = it }
-            ?: return false
+        val token = shader ?: runCatching {
+            SurfaceControl.registerShader(NAME, GLYPH_SHADER)
+        }.onFailure {
+            Log.e(TAG, "registerShader($NAME) threw", it)
+        }.getOrNull()?.also { shader = it } ?: run {
+            Log.e(TAG, "registerShader($NAME) returned null")
+            return false
+        }
         return runCatching {
             val w = bounds.width()
             val h = bounds.height()
@@ -233,16 +234,16 @@ class PrismLauncherClockGlass {
                 hideOnly()
                 return false
             }
-            val blurPx = (opt.blurRadiusDp * density * 0.65f).roundToInt().coerceAtLeast(0)
-            val refractionHeight = (opt.refractionHeightDp * density * 0.5f)
-                .coerceIn(4f * density, 22f * density)
-            val refractionPx = (22f * density * opt.refraction).coerceIn(0f, 32f * density)
+            val blurPx = (opt.blurRadiusDp * density * 0.70f).roundToInt().coerceAtLeast(1)
+            val refractionHeight = (opt.refractionHeightDp * density * 0.55f)
+                .coerceIn(4f * density, 24f * density)
+            val refractionPx = (26f * density * opt.refraction).coerceIn(0f, 38f * density)
             val stepPx = (2.0f * density).coerceIn(1.5f, 6.0f)
             val angleRad = Math.toRadians(opt.lightAngleDeg.toDouble())
             val isHl = opt.isHyperLight
             val tint = opt.tint
             val tintAlpha = if (tint == null) {
-                if (isHl) 0f else 0.10f
+                if (isHl) 0.08f else 0.14f
             } else {
                 (Color.alpha(tint) / 255f).coerceIn(0f, 0.45f)
             }
@@ -258,42 +259,34 @@ class PrismLauncherClockGlass {
 
             // 8 float4 uniforms = 128 bytes matching SystemUI PrismClockGlyphGlass.GLYPH_SHADER.
             val uniforms = ByteBuffer.allocate(128).order(ByteOrder.nativeOrder())
-                // geometry (0..3)
                 .putFloat(w.toFloat())
                 .putFloat(h.toFloat())
                 .putFloat(refractionHeight)
                 .putFloat(if (isHl) 1f else 0f)
-                // optics (4..7)
                 .putFloat(refractionPx)
                 .putFloat(stepPx)
                 .putFloat(opt.depthEffect.coerceIn(0f, 1f))
                 .putFloat(opt.chromatic.coerceIn(0f, 0.35f))
-                // lightSat (8..11)
                 .putFloat(cos(angleRad).toFloat())
                 .putFloat(sin(angleRad).toFloat())
                 .putFloat(opt.saturation.coerceIn(0.5f, 2f))
                 .putFloat(opt.brightness.coerceIn(0.6f, 1.6f))
-                // tintColor (12..15)
                 .putFloat(tintR)
                 .putFloat(tintG)
                 .putFloat(tintB)
                 .putFloat(tintAlpha)
-                // hlCore (16..19)
                 .putFloat(opt.softGlow.coerceIn(0f, 1f))
                 .putFloat(opt.reflection.coerceIn(0f, 1f))
                 .putFloat(opt.directionalLight.coerceIn(0f, 1f))
                 .putFloat(opt.burn.coerceIn(0f, 1f))
-                // hlBorder (20..23)
                 .putFloat(opt.edgeHighlight.coerceIn(0f, 1f))
                 .putFloat(borderThicknessPx)
                 .putFloat(if (opt.dynamicBorder) 1f else 0f)
                 .putFloat(innerAlpha)
-                // innerTint (24..27)
                 .putFloat(innerR)
                 .putFloat(innerG)
                 .putFloat(innerB)
                 .putFloat(innerAlpha)
-                // misc (28..31)
                 .putFloat(if (darkMode) 1f else 0f)
                 .putFloat(borderThicknessPx)
                 .putFloat(0.8f * density)
@@ -312,7 +305,7 @@ class PrismLauncherClockGlass {
                 .apply()
             true
         }.onFailure {
-            Log.w(TAG, "Launcher clock layer transaction failed", it)
+            Log.e(TAG, "Launcher clock layer transaction failed", it)
         }.getOrDefault(false)
     }
 
@@ -350,13 +343,6 @@ class PrismLauncherClockGlass {
         @Volatile private var lastSnapshotMs = 0L
         private val lastSnapshotRect = Rect()
 
-        /**
-         * Returns true only when it is safe to show the `z = 1` clock glass overlay on top of the
-         * Launcher window: Launcher must be in [LauncherState.NORMAL] (not AllApps, Overview, or
-         * SpringLoaded widget-edit mode), with no floating view open (folders, popups, resize
-         * frames) and no active drag operation. Otherwise the clock falls back cleanly to in-view
-         * canvas drawing so drawers/folders/resize handles naturally cover it.
-         */
         @JvmStatic
         fun shouldShowHomeClockGlass(view: View): Boolean {
             if (!view.isAttachedToWindow || !view.isShown) return false
@@ -367,7 +353,6 @@ class PrismLauncherClockGlass {
             return true
         }
 
-        /** Returns the accumulated `(scaleX, scaleY)` of [view] and all its ancestor views. */
         @JvmStatic
         fun effectiveScale(view: View): Pair<Float, Float> {
             var sx = 1f
@@ -379,6 +364,40 @@ class PrismLauncherClockGlass {
                 v = v.parent as? View
             }
             return sx.coerceAtLeast(0.01f) to sy.coerceAtLeast(0.01f)
+        }
+
+        @JvmStatic
+        fun publishScreenSnapshot(context: Context, screenRect: Rect?) {
+            val now = SystemClock.uptimeMillis()
+            if (screenRect == null || screenRect.width() < 8 || screenRect.height() < 8) {
+                if (lastSnapshotRect.isEmpty && now - lastSnapshotMs < SNAPSHOT_INTERVAL_MS) return
+                lastSnapshotMs = now
+                lastSnapshotRect.setEmpty()
+                runCatching {
+                    context.sendBroadcast(
+                        Intent(ACTION_CLOCK_SNAPSHOT)
+                            .setPackage("com.android.systemui")
+                            .putExtra("left", 0)
+                            .putExtra("top", 0)
+                            .putExtra("right", 0)
+                            .putExtra("bottom", 0),
+                    )
+                }
+                return
+            }
+            if (now - lastSnapshotMs < SNAPSHOT_INTERVAL_MS && screenRect == lastSnapshotRect) return
+            lastSnapshotMs = now
+            lastSnapshotRect.set(screenRect)
+            runCatching {
+                context.sendBroadcast(
+                    Intent(ACTION_CLOCK_SNAPSHOT)
+                        .setPackage("com.android.systemui")
+                        .putExtra("left", screenRect.left)
+                        .putExtra("top", screenRect.top)
+                        .putExtra("right", screenRect.right)
+                        .putExtra("bottom", screenRect.bottom),
+                )
+            }.onFailure { Log.w(TAG, "Could not publish clock snapshot", it) }
         }
 
         @JvmStatic
@@ -394,20 +413,7 @@ class PrismLauncherClockGlass {
                 rectInSurface.right + dx,
                 rectInSurface.bottom + dy,
             )
-            val now = SystemClock.uptimeMillis()
-            if (now - lastSnapshotMs < SNAPSHOT_INTERVAL_MS && screenRect == lastSnapshotRect) return
-            lastSnapshotMs = now
-            lastSnapshotRect.set(screenRect)
-            runCatching {
-                view.context.sendBroadcast(
-                    Intent(ACTION_CLOCK_SNAPSHOT)
-                        .setPackage("com.android.systemui")
-                        .putExtra("left", screenRect.left)
-                        .putExtra("top", screenRect.top)
-                        .putExtra("right", screenRect.right)
-                        .putExtra("bottom", screenRect.bottom),
-                )
-            }.onFailure { Log.w(TAG, "Could not publish clock snapshot", it) }
+            publishScreenSnapshot(view.context, screenRect)
         }
 
         private val PATHS = arrayOf(
@@ -521,7 +527,7 @@ class PrismLauncherClockGlass {
             return cachedOptics
         }
 
-        // Dual-style (Kyant0 + QS-aligned HyperLight) glyph shader matching SystemUI 1:1.
+        // Dual-style (Kyant0 + QS-aligned HyperLight) 3-ring bevel glyph shader matching SystemUI 1:1.
         private val GLYPH_SHADER = """
             uniform shader inLayer;
             uniform shader inMask;
@@ -574,33 +580,56 @@ class PrismLauncherClockGlass {
 
             half4 main(float2 coord) {
                 float2 size = max(geometry.xy, float2(2.0));
+                float2 maxPt = size - 1.0;
                 float styleMode = geometry.w;
-                float centerA = float(inMask.eval(coord).a);
-                if (centerA < 0.006) {
+                float centerA = float(inMask.eval(clamp(coord, float2(0.0), maxPt)).a);
+                if (centerA < 0.008) {
                     return half4(0.0);
                 }
-                float stepPx = max(optics.y, 1.0);
-                float aL = float(inMask.eval(clamp(coord - float2(stepPx, 0.0), float2(0.0), size - 1.0)).a);
-                float aR = float(inMask.eval(clamp(coord + float2(stepPx, 0.0), float2(0.0), size - 1.0)).a);
-                float aT = float(inMask.eval(clamp(coord - float2(0.0, stepPx), float2(0.0), size - 1.0)).a);
-                float aB = float(inMask.eval(clamp(coord + float2(0.0, stepPx), float2(0.0), size - 1.0)).a);
-                float2 grad = float2(aL - aR, aT - aB);
-                float gradLen = length(grad);
-                float2 normal = gradLen > 0.002 ? (grad / gradLen) : float2(0.0, -1.0);
-                float edgeFactor = clamp(gradLen * 1.65, 0.0, 1.0);
+
+                float s1 = max(optics.y, 1.5);
+                float s2 = s1 * 2.5;
+                float s3 = s1 * 5.0;
+
+                float aL1 = float(inMask.eval(clamp(coord - float2(s1, 0.0), float2(0.0), maxPt)).a);
+                float aR1 = float(inMask.eval(clamp(coord + float2(s1, 0.0), float2(0.0), maxPt)).a);
+                float aT1 = float(inMask.eval(clamp(coord - float2(0.0, s1), float2(0.0), maxPt)).a);
+                float aB1 = float(inMask.eval(clamp(coord + float2(0.0, s1), float2(0.0), maxPt)).a);
+
+                float aL2 = float(inMask.eval(clamp(coord - float2(s2, 0.0), float2(0.0), maxPt)).a);
+                float aR2 = float(inMask.eval(clamp(coord + float2(s2, 0.0), float2(0.0), maxPt)).a);
+                float aT2 = float(inMask.eval(clamp(coord - float2(0.0, s2), float2(0.0), maxPt)).a);
+                float aB2 = float(inMask.eval(clamp(coord + float2(0.0, s2), float2(0.0), maxPt)).a);
+
+                float aL3 = float(inMask.eval(clamp(coord - float2(s3, 0.0), float2(0.0), maxPt)).a);
+                float aR3 = float(inMask.eval(clamp(coord + float2(s3, 0.0), float2(0.0), maxPt)).a);
+                float aT3 = float(inMask.eval(clamp(coord - float2(0.0, s3), float2(0.0), maxPt)).a);
+                float aB3 = float(inMask.eval(clamp(coord + float2(0.0, s3), float2(0.0), maxPt)).a);
+
+                float2 g1 = float2(aL1 - aR1, aT1 - aB1);
+                float2 g2 = float2(aL2 - aR2, aT2 - aB2);
+                float2 g3 = float2(aL3 - aR3, aT3 - aB3);
+                float2 smoothGrad = g1 * 0.50 + g2 * 0.35 + g3 * 0.15;
+                float gradLen = length(smoothGrad);
+                float2 normal = gradLen > 0.002 ? (smoothGrad / gradLen) : float2(0.0, -1.0);
+
+                float sharpRim = clamp(length(g1) * 1.45, 0.0, 1.0);
+                float avgOuter = (aL2 + aR2 + aT2 + aB2 + aL3 + aR3 + aT3 + aB3) * 0.125;
+                float bevelDepth = clamp((1.0 - avgOuter) * 1.35, 0.0, 1.0);
 
                 float refractionPx = optics.x;
                 float chromatic = optics.w;
+                float bendFactor = 0.25 + 0.75 * bevelDepth;
                 float2 refracted = clamp(
-                    coord - normal * refractionPx * (0.30 + 0.70 * edgeFactor),
-                    float2(0.0), size - 1.0
+                    coord - normal * refractionPx * bendFactor,
+                    float2(0.0), maxPt
                 );
                 float3 bg;
-                if (chromatic > 0.002 && edgeFactor > 0.08) {
-                    float2 disp = normal * refractionPx * chromatic * 0.55 * edgeFactor;
-                    float r = float(inLayer.eval(clamp(refracted + disp, float2(0.0), size - 1.0)).r);
+                if (chromatic > 0.002 && bevelDepth > 0.05) {
+                    float2 disp = normal * refractionPx * chromatic * 0.65 * bevelDepth;
+                    float r = float(inLayer.eval(clamp(refracted + disp, float2(0.0), maxPt)).r);
                     float g = float(inLayer.eval(refracted).g);
-                    float b = float(inLayer.eval(clamp(refracted - disp, float2(0.0), size - 1.0)).b);
+                    float b = float(inLayer.eval(clamp(refracted - disp, float2(0.0), maxPt)).b);
                     bg = float3(r, g, b);
                 } else {
                     bg = float3(inLayer.eval(refracted).rgb);
@@ -622,10 +651,10 @@ class PrismLauncherClockGlass {
 
                     float2 normPos = (coord - size * 0.5) / max(size * 0.5, float2(1.0));
                     float radialGlow = clamp(1.0 - length(normPos * float2(0.85, 1.0)) * 0.72, 0.0, 1.0);
-                    c += float3(0.10 * hlCore.x * radialGlow);
+                    c += float3(0.14 * hlCore.x * radialGlow);
 
                     float sheen = clamp(dot(normPos, -lightDir) * 0.5 + 0.5, 0.0, 1.0);
-                    c += float3(0.10 * hlCore.y * smoothstep(0.25, 1.0, sheen));
+                    c += float3(0.14 * hlCore.y * smoothstep(0.20, 1.0, sheen));
 
                     c = mix(c, float3(tintColor.rgb), clamp(tintColor.a, 0.0, 1.0));
                     float centerMask = clamp(1.0 - length(normPos), 0.0, 1.0);
@@ -633,22 +662,24 @@ class PrismLauncherClockGlass {
                             clamp(innerTint.a, 0.0, 1.0) * (0.35 + 0.65 * centerMask));
 
                     float burn = clamp(hlCore.w, 0.0, 1.0);
-                    c = clamp(c + float3(burn * 0.35 * smoothstep(0.38, 1.0, c)),
+                    c = clamp(c + burn * 0.35 * smoothstep(0.38, 1.0, c),
                               float3(0.0), float3(1.0));
 
                     float2 light2 = dynamicBorder >= 0.5
                         ? float2(lightDir.x * 0.85 - lightDir.y * 0.53,
                                  lightDir.x * 0.53 + lightDir.y * 0.85)
                         : float2(0.47, 0.88);
-                    float lobe1 = pow(max(dot(normal, lightDir), 0.0), 1.2) * 0.60;
-                    float lobe2 = pow(max(dot(normal, light2), 0.0), 1.6) * 0.35;
+                    float d1 = max(dot(normal, lightDir), 0.0);
+                    float d2 = max(dot(normal, light2), 0.0);
+                    float lobe1 = (d1 > 0.0001 ? pow(d1, 1.2) : 0.0) * 0.65;
+                    float lobe2 = (d2 > 0.0001 ? pow(d2, 1.6) : 0.0) * 0.38;
                     float rimIntensity = clamp(hlCore.z, 0.0, 1.0)
-                        * (edgeFactor * (lobe1 + lobe2) + 0.04);
+                        * (sharpRim * (lobe1 + lobe2) + bevelDepth * 0.14 + 0.06);
                     c += float3(rimIntensity);
                 } else {
                     c = mix(c, float3(tintColor.rgb), clamp(tintColor.a, 0.0, 1.0));
-                    float lobe = pow(abs(dot(normal, lightDir)), 1.0);
-                    c += float3(clamp(hlBorder.x, 0.0, 1.0) * lobe * edgeFactor * 0.72);
+                    float lobe = abs(dot(normal, lightDir));
+                    c += float3(clamp(hlBorder.x, 0.0, 1.0) * (lobe * sharpRim * 0.82 + bevelDepth * 0.12));
                 }
 
                 c = clamp(c, float3(0.0), float3(1.0));
