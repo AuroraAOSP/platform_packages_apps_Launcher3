@@ -491,6 +491,15 @@ public abstract class PagedView<T extends View & PageIndicator> extends ViewGrou
         }
     }
     protected void pageBeginTransition() {
+        if (this instanceof Workspace && mIsBeingDragged && hasWindowFocus()) {
+            com.android.launcher3.views.ActivityContext ac =
+                    com.android.launcher3.views.ActivityContext.lookupContextNoThrow(getContext());
+            if (ac instanceof Launcher && ((Launcher) ac).isInState(LauncherState.NORMAL)) {
+                Launcher launcher = (Launcher) ac;
+                com.android.launcher3.pixelmotion.PixelWorkspaceShift
+                        .interruptForPageSwipe(launcher);
+            }
+        }
         if (!mIsPageInTransition) {
             mIsPageInTransition = true;
             onPageBeginTransition();
