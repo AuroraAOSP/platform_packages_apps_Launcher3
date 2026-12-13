@@ -69,7 +69,7 @@ public final class PixelWorkspaceShift {
                 pageItems = items;
             }
         }
-        PrismMotionConfig.WorkspaceShift wsCfg = PrismMotionConfig.current().workspaceShift;
+        PrismMotionConfig.WorkspaceShift wsCfg = PrismMotionConfig.current(launcher).workspaceShift;
         long staggerDelay = wsCfg.staggerMs;
         final int hotseatIndex = targets.size();
         targets.add(hotseat);
@@ -130,6 +130,46 @@ public final class PixelWorkspaceShift {
         });
         RUNNING.put(launcher, animators);
         animators.start();
+    }
+
+    /**
+     * PixelMotionSuite v2.6 WorkspacePageInterruption: cancels any running vertical workspace
+     * shift and snaps translationY cleanly to 0 when the user begins dragging horizontally
+     * across workspace pages.
+     */
+    public static void interruptForPageSwipe(Launcher launcher) {
+        if (launcher == null || !PixelMotionPrefs.pageInterruptEnabled(launcher)) return;
+        AnimatorSet running = RUNNING.remove(launcher);
+        if (running != null && running.isRunning()) {
+            running.cancel();
+        }
+        Workspace workspace = launcher.getWorkspace();
+        Hotseat hotseat = launcher.getHotseat();
+        if (workspace != null) {
+            int current = workspace.getCurrentPage();
+            if (current >= 0 && current < workspace.getChildCount()) {
+                View child = workspace.getChildAt(current);
+                if (child instanceof CellLayout) {
+                    ViewGroup items = ((CellLayout) child).getShortcutsAndWidgets();
+                    if (items != null) {
+                        if (items.getTranslationY() != 0f) items.setTranslationY(0f);
+                        for (int i = 0; i < items.getChildCount(); i++) {
+                            View item = items.getChildAt(i);
+                            if (item.getTranslationY() != 0f) item.setTranslationY(0f);
+                        }
+                    } else if (child.getTranslationY() != 0f) {
+                        child.setTranslationY(0f);
+                    }
+                }
+            }
+        }
+        if (hotseat != null && hotseat.getTranslationY() != 0f) {
+            hotseat.setTranslationY(0f);
+        }
+        View qsb = launcher.findViewById(R.id.search_container_workspace);
+        if (qsb != null && qsb.getTranslationY() != 0f) {
+            qsb.setTranslationY(0f);
+        }
     }
 
     public static void settleIfRaised(Launcher launcher) {

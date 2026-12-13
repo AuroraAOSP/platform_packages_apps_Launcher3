@@ -84,8 +84,21 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
         addView(face, MATCH, MATCH)
     }
 
+    override fun setScaleToFit(scale: Float) {
+        // CosClockView and FaceView self-fit directly to their measured widget bounds;
+        // prevent ShortcutAndWidgetContainer from double-scaling/shrinking the clock widget.
+        super.setScaleToFit(1f)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (scaleToFit != 1f) super.setScaleToFit(1f)
+        refreshGlassNow()
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (scaleToFit != 1f) super.setScaleToFit(1f)
         MAIN_EXECUTOR.handler.removeCallbacks(release)
         clipToOutline = false
         if (face.parent !== this) {
@@ -199,6 +212,16 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
             viewTreeObserver.addOnPreDrawListener(preDrawListener)
         }
 
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            if (isAttachedToWindow) syncGlassTransform()
+        }
+
+        override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+            super.onWindowFocusChanged(hasWindowFocus)
+            if (hasWindowFocus && isAttachedToWindow) syncGlassTransform()
+        }
+
         override fun onDetachedFromWindow() {
             runCatching { viewTreeObserver.removeOnPreDrawListener(preDrawListener) }
             glassActive = false
@@ -256,7 +279,7 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
                 if (prev) invalidate()
                 return false
             }
-            if (!isVis || !PrismLauncherClockGlass.isEnabled(context)) {
+            if (!isVis || sx < 0.5f || sy < 0.5f || !PrismLauncherClockGlass.isEnabled(context)) {
                 glass.hideOnly()
                 if (prev) invalidate()
                 return false
