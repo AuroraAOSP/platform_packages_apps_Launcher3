@@ -317,7 +317,6 @@ public class GridCustomizationsProxy implements ProxyProvider {
             case SET_SHAPE:
                 mPrefs.put(PREF_ICON_SHAPE,
                         requireNonNullElse(values.getAsString(KEY_SHAPE_KEY), ""));
-                mContext.getContentResolver().notifyChange(uri, null);
                 return UPDATE_SETTING_SUCCESS;
             case ICON_THEMED:
             case SET_ICON_THEMED: {
