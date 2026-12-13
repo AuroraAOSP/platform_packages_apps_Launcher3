@@ -641,6 +641,11 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
 
     @Override
     public void onDestroy() {
+        com.android.launcher3.pixelmotion.assist.HomeAssistCornerOverlay assistOverlay =
+                com.android.launcher3.pixelmotion.assist.HomeAssistCornerOverlay.findIn(getDragLayer());
+        if (assistOverlay != null) {
+            assistOverlay.hide();
+        }
         if (mAppTransitionManager != null) {
             mAppTransitionManager.onActivityDestroyed();
         }
@@ -679,6 +684,11 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
     public void onStateSetEnd(LauncherState state) {
         super.onStateSetEnd(state);
         handlePendingActivityRequest();
+        com.android.launcher3.pixelmotion.assist.HomeAssistCornerOverlay assistOverlay =
+                com.android.launcher3.pixelmotion.assist.HomeAssistCornerOverlay.attachTo(this);
+        if (assistOverlay != null) {
+            assistOverlay.updateVisibility(this, state == NORMAL, hasWindowFocus());
+        }
 
         switch (state.ordinal) {
             case HINT_STATE_ORDINAL: {
@@ -917,6 +927,11 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
         }
 
         super.onPause();
+        com.android.launcher3.pixelmotion.assist.HomeAssistCornerOverlay assistOverlay =
+                com.android.launcher3.pixelmotion.assist.HomeAssistCornerOverlay.findIn(getDragLayer());
+        if (assistOverlay != null) {
+            assistOverlay.hide();
+        }
 
         // If Launcher pauses before both split apps are selected, exit split screen.
         if (!mSplitSelectStateController.isBothSplitAppsConfirmed() &&
