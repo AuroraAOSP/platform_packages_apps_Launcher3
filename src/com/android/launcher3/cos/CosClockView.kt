@@ -160,6 +160,10 @@ class CosClockView(context: Context) : View(context) {
     var digitsShown = true
         set(value) {
             field = value
+            if (!value) {
+                glassActive = false
+                glass.hideOnly()
+            }
             invalidate()
         }
 
@@ -207,13 +211,18 @@ class CosClockView(context: Context) : View(context) {
     }
 
     private fun syncGlassTransform(takeOver: Boolean = false): Boolean {
+        val prev = glassActive
         if (!digitsShown || width <= 0 || height <= 0 || visibility != VISIBLE) {
             glassActive = false
             glass.hideOnly()
+            if (prev) invalidate()
             return false
         }
         val active = renderGlassDigits(pose(), takeOver)
         glassActive = active
+        // Critical: whenever glass switches off (drawer/edit/drag/fallback) or on, immediately
+        // invalidate so the View's DisplayList redraws/hides Canvas digits on the very same frame.
+        if (prev != active) invalidate()
         return active
     }
 
@@ -265,23 +274,9 @@ class CosClockView(context: Context) : View(context) {
     }
 
     private fun renderGlassDigits(pose: CosClock.Pose, takeOver: Boolean = false): Boolean {
-        if (!PrismLauncherClockGlass.isEnabled(context)) {
-            glass.release()
-            return false
-        }
-        // Hide z=1 glass overlay whenever AllApps drawer, Overview, folders, widget resize frame,
-        // or drag-and-drop is active so those surfaces naturally render above the clock.
-        if (!takeOver && !PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
-            glass.hideOnly()
-            return false
-        }
         val effAlpha = PrismLauncherClockGlass.effectiveAlpha(this)
-        if (effAlpha <= 0.02f || !getGlobalVisibleRect(visibleRect) ||
-            visibleRect.width() < 8 || visibleRect.height() < 8
-        ) {
-            glass.hideOnly()
-            return false
-        }
+        val isVis = effAlpha > 0.02f && getGlobalVisibleRect(visibleRect) &&
+            visibleRect.width() >= 8 && visibleRect.height() >= 8
         val (sx, sy) = PrismLauncherClockGlass.effectiveScale(this)
         val loc = IntArray(2).also { getLocationInSurface(it) }
         val w = FluidDigits.width(time, pose.textSize)
@@ -291,21 +286,43 @@ class CosClockView(context: Context) : View(context) {
         val localTopF = pose.top - pad
         val bufW = ceil(w + pad * 2f).toInt()
         val bufH = ceil(h + pad * 2f).toInt()
-        if (bufW < 8 || bufH < 8) return false
+        if (bufW < 8 || bufH < 8) {
+            glass.hideOnly()
+            return false
+        }
 
         val surfLeft = floor(loc[0] + localLeftF * sx).toInt()
         val surfTop = floor(loc[1] + localTopF * sy).toInt()
         val rect = Rect(surfLeft, surfTop, surfLeft + bufW, surfTop + bufH)
 
-        // Clip against visible viewport so swiping the clock off-screen clips cleanly at the edge.
-        val surfVisL = visibleRect.left
-        val surfVisT = visibleRect.top
-        val surfVisR = visibleRect.right
-        val surfVisB = visibleRect.bottom
-        val clipL = floor((surfVisL - surfLeft) / sx).toInt().coerceIn(0, bufW)
-        val clipT = floor((surfVisT - surfTop) / sy).toInt().coerceIn(0, bufH)
-        val clipR = ceil((surfVisR - surfLeft) / sx).toInt().coerceIn(clipL, bufW)
-        val clipB = ceil((surfVisB - surfTop) / sy).toInt().coerceIn(clipT, bufH)
+        // Always publish Home clock screen rect for screen-off return-flight (even if glass is off).
+        if (isVis && sx > 0.95f && sy > 0.95f && PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
+            val digitRect = Rect(
+                floor(loc[0] + pose.left * sx).toInt(),
+                floor(loc[1] + pose.top * sy).toInt(),
+                ceil(loc[0] + (pose.left + w) * sx).toInt(),
+                ceil(loc[1] + (pose.top + h) * sy).toInt(),
+            )
+            PrismLauncherClockGlass.publishSnapshot(this, digitRect)
+        }
+
+        if (!PrismLauncherClockGlass.isEnabled(context)) {
+            glass.release()
+            return false
+        }
+        if (!takeOver && !PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
+            glass.hideOnly()
+            return false
+        }
+        if (!isVis) {
+            glass.hideOnly()
+            return false
+        }
+
+        val clipL = floor((visibleRect.left - surfLeft) / sx).toInt().coerceIn(0, bufW)
+        val clipT = floor((visibleRect.top - surfTop) / sy).toInt().coerceIn(0, bufH)
+        val clipR = ceil((visibleRect.right - surfLeft) / sx).toInt().coerceIn(clipL, bufW)
+        val clipB = ceil((visibleRect.bottom - surfTop) / sy).toInt().coerceIn(clipT, bufH)
         if (clipR - clipL < 8 || clipB - clipT < 8) {
             glass.hideOnly()
             return false
@@ -325,10 +342,6 @@ class CosClockView(context: Context) : View(context) {
             clipRect = localClip,
         ) { maskCanvas ->
             CosClock.draw(maskCanvas, digitPaint, time, localPose, tint, 1f)
-        }.also { rendered ->
-            if (rendered && sx > 0.95f && sy > 0.95f && clipL == 0 && clipR == bufW) {
-                PrismLauncherClockGlass.publishSnapshot(this, rect)
-            }
         }
     }
 

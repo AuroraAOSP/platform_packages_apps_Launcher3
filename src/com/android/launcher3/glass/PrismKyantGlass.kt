@@ -2,7 +2,8 @@
 /*
  * ROM-native single-pass HyperLight & Kyant0 Region Glass for Launcher3 surfaces:
  *   - Cross-window surfaces (Home QSB, Recents Dock) use native HWUI BackgroundBlurDrawable +
- *     SkiaRenderEngine single-pass Region Glass (160B v2 contract aligned 1:1 with SystemUI QS).
+ *     SkiaRenderEngine single-pass Region Glass (160B v2 contract aligned 1:1 with SystemUI QS,
+ *     with Adreno-safe pow() guards and automatic pre-draw SurfaceControl binding retry).
  *   - Same-window surfaces (All Apps search bar) use View.setBackdropRenderEffect with dual-style
  *     Kyant0 / HyperLight AGSL shader.
  */
@@ -26,6 +27,7 @@ import android.util.Log
 import android.view.SurfaceControl
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import java.io.File
 import java.nio.ByteBuffer
@@ -65,7 +67,6 @@ object PrismKyantGlass {
         val lightAngleDeg: Float = 235f,
         val cornerRadiusDp: Float = 28f,
         val tint: Int? = null,
-        // HyperLight controls
         val softGlow: Float = 0.25f,
         val brightness: Float = 1.05f,
         val reflection: Float = 0.35f,
@@ -97,10 +98,12 @@ object PrismKyantGlass {
         val fallbackApplier: (() -> Unit)?,
         val layoutListener: View.OnLayoutChangeListener,
         val attachListener: View.OnAttachStateChangeListener,
+        val preDrawListener: ViewTreeObserver.OnPreDrawListener,
         var blurDrawable: BackgroundBlurDrawable? = null,
     ) {
         fun clearBlurDrawable(view: View) {
             blurDrawable?.let { bd ->
+                bd.setBlurRadius(0)
                 bd.setVisible(false, false)
                 bd.alpha = 0
                 if (view.background === bd || (view.background is InsetDrawable && (view.background as InsetDrawable).drawable === bd)) {
@@ -121,7 +124,7 @@ object PrismKyantGlass {
     private val windowStamps = WeakHashMap<SurfaceControl, Long>()
     private val bindings = WeakHashMap<View, Binding>()
 
-    // 160B v2 Region Glass shader aligned 1:1 with SystemUI PRISM_REGION_GLASS_SHADER.
+    // 160B v2 Region Glass shader aligned 1:1 with SystemUI PRISM_REGION_GLASS_SHADER (Adreno-safe).
     private val REGION_SHADER = """
         uniform shader inLayer;
         uniform float4 regionRect;
@@ -284,7 +287,7 @@ object PrismKyantGlass {
                             clamp(innerTint.a, 0.0, 1.0) * (0.35 + 0.65 * centerMask));
 
                 float burn = clamp(hlCore.w, 0.0, 1.0);
-                color = clamp(color + float3(burn * 0.35 * smoothstep(0.38, 1.0, color)),
+                color = clamp(color + burn * 0.35 * smoothstep(0.38, 1.0, color),
                               float3(0.0), float3(1.0));
 
                 float2 light2 = dynamicBorder >= 0.5
@@ -293,8 +296,10 @@ object PrismKyantGlass {
                     : float2(0.47, 0.88);
                 float rim = 1.0 - smoothstep(0.0, normalWidth * 1.35, insideDist);
                 float bloom = 1.0 - smoothstep(0.0, max(bloomWidth * 4.0, normalWidth * 1.8), insideDist);
-                float lobe1 = pow(max(dot(sdGrad, lightNormal), 0.0), 1.2) * 0.60;
-                float lobe2 = pow(max(dot(sdGrad, light2), 0.0), 1.6) * 0.35;
+                float d1 = max(dot(sdGrad, lightNormal), 0.0);
+                float d2 = max(dot(sdGrad, light2), 0.0);
+                float lobe1 = (d1 > 0.0001 ? pow(d1, 1.2) : 0.0) * 0.60;
+                float lobe2 = (d2 > 0.0001 ? pow(d2, 1.6) : 0.0) * 0.35;
                 float rimIntensity = clamp(hlCore.z, 0.0, 1.0)
                     * (rim * (lobe1 + lobe2) + bloom * 0.05);
                 color += float3(rimIntensity);
@@ -302,7 +307,7 @@ object PrismKyantGlass {
             } else {
                 color = mix(color, float3(tintColor.rgb), clamp(tintColor.a, 0.0, 1.0));
                 float rim = 1.0 - smoothstep(0.0, max(normalWidth * 1.9, 2.0), insideDist);
-                float lobe = pow(abs(dot(sdGrad, lightNormal)), 1.0);
+                float lobe = abs(dot(sdGrad, lightNormal));
                 color += float3(edgeHighlight * lobe * rim * 0.72);
             }
 
@@ -311,7 +316,6 @@ object PrismKyantGlass {
         }
     """.trimIndent()
 
-    // Same-window dual-style shader for View.setBackdropRenderEffect (All Apps search bar)
     private val VIEW_BACKDROP_SHADER = """
         uniform shader content;
         uniform float4 geometry;
@@ -440,12 +444,22 @@ object PrismKyantGlass {
         val layoutListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             applyEffectNow(v, binding)
         }
+        val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+            if (binding.crossWindow && view.isAttachedToWindow) {
+                opticsFor(binding.scope)?.let { syncWindowRegionShader(view, it) }
+            }
+            true
+        }
         val attachListener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
+                runCatching { v.viewTreeObserver.addOnPreDrawListener(preDrawListener) }
                 applyEffectNow(v, binding)
             }
 
             override fun onViewDetachedFromWindow(v: View) {
+                runCatching {
+                    if (v.viewTreeObserver.isAlive) v.viewTreeObserver.removeOnPreDrawListener(preDrawListener)
+                }
                 binding.clearBlurDrawable(v)
                 v.setBackdropRenderEffect(null)
             }
@@ -458,10 +472,14 @@ object PrismKyantGlass {
             fallbackApplier = onDisabledFallback?.let { r -> { r.run() } },
             layoutListener = layoutListener,
             attachListener = attachListener,
+            preDrawListener = preDrawListener,
         )
         bindings[view] = binding
         view.addOnLayoutChangeListener(layoutListener)
         view.addOnAttachStateChangeListener(attachListener)
+        if (view.isAttachedToWindow) {
+            runCatching { view.viewTreeObserver.addOnPreDrawListener(preDrawListener) }
+        }
         return applyEffectNow(view, binding)
     }
 
@@ -470,6 +488,11 @@ object PrismKyantGlass {
         bindings.remove(view)?.let { old ->
             view.removeOnLayoutChangeListener(old.layoutListener)
             view.removeOnAttachStateChangeListener(old.attachListener)
+            runCatching {
+                if (view.viewTreeObserver.isAlive) {
+                    view.viewTreeObserver.removeOnPreDrawListener(old.preDrawListener)
+                }
+            }
             old.clearBlurDrawable(view)
         }
         view.setBackdropRenderEffect(null)
@@ -507,7 +530,7 @@ object PrismKyantGlass {
             sfShaderToken ?: runCatching {
                 SurfaceControl.registerShader("PrismLauncherRegionGlass", REGION_SHADER)
             }.onFailure {
-                Log.w(TAG, "Failed to register PrismLauncherRegionGlass", it)
+                Log.e(TAG, "Failed to register PrismLauncherRegionGlass", it)
             }.getOrNull()?.also { sfShaderToken = it }
         } ?: return
 
@@ -532,52 +555,42 @@ object PrismKyantGlass {
         val borderWidthPx = (if (isHl) optics.borderThicknessDp else 0.75f) * density
 
         val uniforms = ByteBuffer.allocate(160).order(ByteOrder.nativeOrder())
-            // regionRect (0..3)
             .putFloat(REGION_GLASS_MAGIC)
             .putFloat(0f)
             .putFloat(0f)
             .putFloat(0f)
-            // regionMeta (4..7)
             .putFloat(0f)
             .putFloat(1f)
             .putFloat(0f)
             .putFloat(if (isHl) 1f else 0f)
-            // optics (8..11)
             .putFloat(refractionAmountPx)
             .putFloat(refractionHeightPx)
             .putFloat(optics.depthEffect.coerceIn(0f, 1f))
             .putFloat(optics.chromatic.coerceIn(0f, 0.5f))
-            // lightSat (12..15)
             .putFloat(cos(angleRad).toFloat())
             .putFloat(sin(angleRad).toFloat())
             .putFloat(optics.saturation.coerceIn(0.5f, 2f))
             .putFloat(optics.brightness.coerceIn(0.6f, 1.6f))
-            // tintColor (16..19)
             .putFloat(tintR)
             .putFloat(tintG)
             .putFloat(tintB)
             .putFloat(tintAlpha)
-            // hlCore (20..23)
             .putFloat(optics.softGlow.coerceIn(0f, 1f))
             .putFloat(optics.reflection.coerceIn(0f, 1f))
             .putFloat(optics.directionalLight.coerceIn(0f, 1f))
             .putFloat(optics.burn.coerceIn(0f, 1f))
-            // hlBorder (24..27)
             .putFloat(optics.edgeHighlight.coerceIn(0f, 1f))
             .putFloat(borderWidthPx)
             .putFloat(if (optics.dynamicBorder) 1f else 0f)
             .putFloat(innerAlpha)
-            // innerTint (28..31)
             .putFloat(innerR)
             .putFloat(innerG)
             .putFloat(innerB)
             .putFloat(innerAlpha)
-            // misc (32..35)
             .putFloat(if (darkMode) 1f else 0f)
             .putFloat(borderWidthPx)
             .putFloat(0.8f * density)
             .putFloat(if (isHl) optics.blendStrength.coerceIn(0f, 1f) else 0f)
-            // reserved (36..39)
             .putFloat(0f)
             .putFloat(0f)
             .putFloat(0f)
