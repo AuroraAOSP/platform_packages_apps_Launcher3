@@ -52,6 +52,7 @@ public final class OverviewDockView extends LinearLayout {
             solid.setColor(night ? Color.argb(232, 32, 33, 36) : Color.argb(238, 248, 249, 250));
             setBackground(solid);
         };
+        PrismKyantGlass.ensureInitialized(getContext());
         if (cfg.useGlass && PrismKyantGlass.isEnabled(PrismKyantGlass.Scope.RECENTS_DOCK)) {
             setBackground(null);
             PrismKyantGlass.apply(this, PrismKyantGlass.Scope.RECENTS_DOCK, cornerPx,

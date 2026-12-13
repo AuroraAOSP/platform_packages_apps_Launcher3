@@ -14,13 +14,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.graphics.drawable.InsetDrawable
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -409,6 +412,19 @@ object PrismKyantGlass {
     """.trimIndent()
 
     @JvmStatic
+    fun ensureInitialized(context: Context) {
+        val app = context.applicationContext ?: context
+        if (appContext == null) {
+            appContext = app
+            // Reset any pre-init fallback cache so Settings.Secure is read immediately.
+            lastCheckMs = 0L
+            lastModified = -1L
+            lastSecure = null
+        }
+        ensureReceiver(app)
+    }
+
+    @JvmStatic
     fun isEnabled(scope: Scope): Boolean = opticsFor(scope) != null
 
     @JvmStatic
@@ -446,7 +462,14 @@ object PrismKyantGlass {
         }
         val preDrawListener = ViewTreeObserver.OnPreDrawListener {
             if (binding.crossWindow && view.isAttachedToWindow) {
-                opticsFor(binding.scope)?.let { syncWindowRegionShader(view, it) }
+                val opt = opticsFor(binding.scope)
+                if (opt != null) {
+                    if (binding.blurDrawable == null) {
+                        applyWindowRegionGlass(view, binding, opt)
+                    } else {
+                        syncWindowRegionShader(view, opt)
+                    }
+                }
             }
             true
         }
@@ -707,6 +730,17 @@ object PrismKyantGlass {
                     },
                     IntentFilter(ACTION_THEME_CHANGED),
                     Context.RECEIVER_EXPORTED,
+                )
+            }
+            runCatching {
+                appContext.contentResolver.registerContentObserver(
+                    Settings.Secure.getUriFor(SECURE_GLASS_KEY),
+                    false,
+                    object : ContentObserver(Handler(Looper.getMainLooper())) {
+                        override fun onChange(selfChange: Boolean) {
+                            reloadAll()
+                        }
+                    },
                 )
             }
         }

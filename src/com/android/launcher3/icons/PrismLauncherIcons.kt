@@ -31,7 +31,7 @@ object PrismLauncherIcons {
     private const val GENERATION_FILE = "$ROOT/generation.txt"
     private const val POLL_MS = 2000L
 
-    private val bitmaps = LruCache<String, Bitmap>(16)
+    private val bitmaps = LruCache<String, Bitmap>(128)
 
     @Volatile private var active = false
     @Volatile private var lastCheck = 0L

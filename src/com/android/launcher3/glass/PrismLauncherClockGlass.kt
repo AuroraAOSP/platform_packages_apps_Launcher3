@@ -140,6 +140,8 @@ class PrismLauncherClockGlass {
         return true
     }
 
+    fun isActiveOwner(): Boolean = activeInstance === this && glyphLayer?.isValid == true
+
     fun hideOnly() {
         glyphLayer?.let { sc ->
             runCatching {

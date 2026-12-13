@@ -115,15 +115,19 @@ constructor(
         val newState = parseIconState(iconState)
         val oldState = iconState
         if (newState == oldState) return
+        val shapeChanged =
+            newState.iconShape != oldState.iconShape || newState.iconMask != oldState.iconMask
         val hasThemedChanged =
-            newState.themeCode != oldState.themeCode || newState.isCircle != oldState.isCircle
+            newState.themeCode != oldState.themeCode ||
+                newState.isCircle != oldState.isCircle ||
+                shapeChanged
         iconState = newState
-        if (hasThemedChanged) {
-            // trigger listeners only for theme change, not shape change
-            listeners.forEach { it.onThemeChanged() }
+        if (shapeChanged) {
+            val size = iconShapeData.value.pathSize.takeIf { it > 0 } ?: DEFAULT_PATH_SIZE_INT
+            _iconShapeData.dispatchValue(iconShape.createIconShape(size))
         }
-        if (newState.iconShape != oldState.iconShape) {
-            _iconShapeData.dispatchValue(iconShape.createIconShape(iconShapeData.value.pathSize))
+        if (hasThemedChanged) {
+            listeners.forEach { it.onThemeChanged() }
         }
     }
 

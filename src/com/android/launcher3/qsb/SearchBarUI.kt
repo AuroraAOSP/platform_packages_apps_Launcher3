@@ -23,6 +23,7 @@ object SearchBarUI {
     @JvmStatic
     @JvmOverloads
     fun applyBackground(view: View, insetVerticalPadding: Boolean = false) {
+        PrismKyantGlass.ensureInitialized(view.context)
         val glass = PrismKyantGlass.isEnabled(PrismKyantGlass.Scope.LAUNCHER_SEARCH)
         view.background = createBackground(view.context, insetVerticalPadding, glass)
         if (glass) {

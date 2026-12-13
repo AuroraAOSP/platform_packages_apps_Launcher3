@@ -357,6 +357,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         }
 
         override fun land() {
+            flying = false
             clock.digitsShown = true
             clock.refreshGlassNow(takeOver = true)
             postOnAnimation { remove() }
@@ -425,6 +426,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         }
 
         override fun land() {
+            flying = false
             widget?.setClockHidden(false)
             widget?.refreshGlassNow(takeOver = true)
             postOnAnimation { remove() }
@@ -447,7 +449,9 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
                 h.toFloat(),
             )
             val dm = launcher.resources.displayMetrics
-            val statusBarH = layer.rootWindowInsets
+            val origin = IntArray(2).also { layer.getLocationOnScreen(it) }
+            val insets = layer.rootWindowInsets
+            val statusBarH = insets
                 ?.getInsets(WindowInsets.Type.statusBars())?.top
                 ?.takeIf { it > 0 }
                 ?: TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 32f, dm).toInt()
@@ -455,10 +459,21 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
             val targetStretch = 60f
             val targetH = targetTextSize * CosClock.heightEm(targetStretch)
             val targetW = FluidDigits.width(time, targetTextSize)
-            val padStart = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 20f, dm)
+            val basePad = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 20f, dm)
             val isRtl = layer.layoutDirection == View.LAYOUT_DIRECTION_RTL
-            val targetLeft = if (isRtl) (layer.width - padStart - targetW).coerceAtLeast(0f) else padStart
-            val targetTop = ((statusBarH - targetH) / 2f).coerceAtLeast(0f)
+            val cutoutInset = if (isRtl) {
+                insets?.displayCutout?.safeInsetRight ?: 0
+            } else {
+                insets?.displayCutout?.safeInsetLeft ?: 0
+            }
+            val padStart = maxOf(basePad, cutoutInset.toFloat())
+            val layerW = if (layer.width > 0) layer.width.toFloat() else dm.widthPixels.toFloat()
+            val targetLeft = if (isRtl) {
+                (layerW - padStart - targetW - origin[0]).coerceAtLeast(0f)
+            } else {
+                (padStart - origin[0]).coerceAtLeast(0f)
+            }
+            val targetTop = ((statusBarH - targetH) / 2f - origin[1]).coerceAtLeast(0f)
             target = CosClock.Pose(targetLeft, targetTop, targetTextSize, targetStretch)
         }
 
@@ -470,12 +485,23 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
                 flightGlass.hideOnly()
                 return
             }
-            if (!renderFluidGlass(pose, time, tint, alpha)) {
+            // Crossfade out of liquid glass as the digits shrink toward 14sp status-bar size,
+            // avoiding refraction artifacts on tiny glyphs while smoothly matching the solid
+            // status-bar clock at landing.
+            val glassAlpha = ((1f - p / 0.55f) * alpha).coerceIn(0f, 1f)
+            if (glassAlpha > 0.05f && renderFluidGlass(pose, time, tint, glassAlpha)) {
+                val solidAlpha = ((p / 0.55f).coerceIn(0f, 1f) * alpha).coerceIn(0f, 1f)
+                if (solidAlpha > 0.02f) {
+                    CosClock.draw(canvas, paint, time, pose, tint, solidAlpha)
+                }
+            } else {
+                flightGlass.hideOnly()
                 CosClock.draw(canvas, paint, time, pose, tint, alpha)
             }
         }
 
         override fun land() {
+            flying = false
             remove()
         }
     }

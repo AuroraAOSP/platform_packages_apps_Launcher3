@@ -267,7 +267,8 @@ class CosClockView(context: Context) : View(context) {
             glass.hideOnly()
             return
         }
-        if (glassActive) return
+        if (glassActive && glass.isActiveOwner()) return
+        glassActive = false
         if (!syncGlassTransform()) {
             CosClock.draw(canvas, digitPaint, time, pose, tint, 1f)
         }
