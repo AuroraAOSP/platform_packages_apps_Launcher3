@@ -27,7 +27,8 @@ import java.util.function.Predicate
 
 /**
  * Keeps the lockscreen clock widget on the home screen while Prism's ColorOS-style continuous
- * clock unlock animation is enabled, and hot-reloads on `org.prismengine.action.THEME_CHANGED`.
+ * clock unlock animation is enabled, hot-reloads on `org.prismengine.action.THEME_CHANGED`, and
+ * caches live StatusBar `R.id.clock` metrics broadcast by SystemUI.
  */
 class CosClockPlacer(private val launcher: QuickstepLauncher) {
     private val main = Handler(Looper.getMainLooper())
@@ -44,6 +45,10 @@ class CosClockPlacer(private val launcher: QuickstepLauncher) {
     private val themeReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == CosClockUnlock.ACTION_STATUS_BAR_CLOCK_SNAPSHOT) {
+                    CosClockUnlock.updateStatusBarClockSnapshot(intent)
+                    return
+                }
                 CosClock.invalidateConfig()
                 val now = CosClock.isEnabled(launcher)
                 if (now == enabled) return
@@ -61,7 +66,9 @@ class CosClockPlacer(private val launcher: QuickstepLauncher) {
             runCatching {
                 launcher.registerReceiver(
                     themeReceiver,
-                    IntentFilter(ACTION_THEME_CHANGED),
+                    IntentFilter(ACTION_THEME_CHANGED).apply {
+                        addAction(CosClockUnlock.ACTION_STATUS_BAR_CLOCK_SNAPSHOT)
+                    },
                     Context.RECEIVER_EXPORTED,
                 )
                 registered = true
