@@ -45,6 +45,8 @@ import com.android.launcher3.util.LauncherBindableItemsContainer.ItemOperator;
 import com.android.launcher3.util.MultiPropertyFactory;
 import com.android.launcher3.util.MultiPropertyFactory.MultiProperty;
 import com.android.launcher3.util.MultiTranslateDelegate;
+import com.android.launcher3.prism.PrismLauncherRenderer;
+import com.android.launcher3.prism.PrismLauncherTheme;
 import com.android.launcher3.util.MultiValueAlpha;
 import com.android.launcher3.util.Themes;
 import com.android.launcher3.views.ActivityContext;
@@ -355,7 +357,10 @@ public class Hotseat extends FrameLayout implements Insettable {
      * user turned off in settings.
      */
     private void updateQsbVisibility() {
-        boolean showQsb = !"disabled".equals(mPrefs.get(LauncherPrefs.HOTSEAT_MODE))
+        PrismLauncherTheme.DockSpec prismDock = PrismLauncherTheme.dock();
+        boolean prismHideQsb = prismDock != null && prismDock.getHideQsb();
+        boolean showQsb = !prismHideQsb
+                && !"disabled".equals(mPrefs.get(LauncherPrefs.HOTSEAT_MODE))
                 && !mActivity.getDeviceProfile().isVerticalBarLayout();
         mQsb.setVisibility(showQsb ? VISIBLE : GONE);
         mQsbAlphaChannels.setUpdateVisibility(showQsb);
@@ -442,6 +447,12 @@ public class Hotseat extends FrameLayout implements Insettable {
                 ? dp.getHotseatProfile().getQsbWidth() : pagerWidth;
         mQsb.measure(makeMeasureSpec(Math.max(0, qsbWidth), MeasureSpec.EXACTLY),
                 makeMeasureSpec(dp.getHotseatProfile().getQsbHeight(), MeasureSpec.EXACTLY));
+    }
+
+    @Override
+    protected void dispatchDraw(android.graphics.Canvas canvas) {
+        PrismLauncherRenderer.drawDockSurface(canvas, this);
+        super.dispatchDraw(canvas);
     }
 
     @Override

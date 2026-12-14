@@ -86,6 +86,7 @@ import com.android.launcher3.accessibility.BaseAccessibilityDelegate;
 import com.android.launcher3.anim.AnimatedFloat;
 import com.android.launcher3.apppairs.AppPairIcon;
 import com.android.launcher3.dot.DotInfo;
+import com.android.launcher3.prism.PrismLauncherRenderer;
 import com.android.launcher3.dragndrop.DragOptions.PreDragCondition;
 import com.android.launcher3.dragndrop.DraggableView;
 import com.android.launcher3.folder.FolderIcon;
@@ -938,6 +939,7 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
 
     @Override
     public void onDraw(Canvas canvas) {
+        PrismLauncherRenderer.applyBubbleTextStyle(this);
         drawSelectedBackgroundIfNecessary(canvas);
 
         super.onDraw(canvas);
@@ -965,7 +967,11 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
             final int scrollX = getScrollX();
             final int scrollY = getScrollY();
             canvas.translate(scrollX, scrollY);
-            mDotRenderer.draw(canvas, mDotParams);
+            int notifCount = mDotInfo != null ? mDotInfo.getNotificationCount() : 0;
+            if (!PrismLauncherRenderer.drawNotificationBadge(
+                    canvas, mDotParams, notifCount, getResources().getDisplayMetrics().density)) {
+                mDotRenderer.draw(canvas, mDotParams);
+            }
             canvas.translate(-scrollX, -scrollY);
         }
     }

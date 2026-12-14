@@ -44,6 +44,7 @@ import android.view.animation.Interpolator;
 import androidx.annotation.VisibleForTesting;
 
 import com.android.launcher3.CellLayout;
+import com.android.launcher3.prism.PrismLauncherRenderer;
 import com.android.launcher3.DeviceProfile;
 import com.android.launcher3.Flags;
 import com.android.launcher3.R;
@@ -247,6 +248,11 @@ public class PreviewBackground extends DelegatedCellDrawing {
     }
 
     public void drawBackground(Canvas canvas) {
+        if (PrismLauncherRenderer.drawFolderPlaque(
+                canvas, getOffsetX(), getOffsetY(), getScaledRadius() * 2,
+                mContext.getResources().getDisplayMetrics().density)) {
+            return;
+        }
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setColor(getBgColor());
 

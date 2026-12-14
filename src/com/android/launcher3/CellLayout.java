@@ -58,6 +58,7 @@ import androidx.core.view.ViewCompat;
 import com.android.app.animation.Interpolators;
 import com.android.launcher3.LauncherSettings.Favorites;
 import com.android.launcher3.accessibility.DragAndDropAccessibilityDelegate;
+import com.android.launcher3.prism.PrismLauncherRenderer;
 import com.android.launcher3.celllayout.CellLayoutLayoutParams;
 import com.android.launcher3.celllayout.CellPosMapper.CellPos;
 import com.android.launcher3.celllayout.DelegatedCellDrawing;
@@ -506,6 +507,9 @@ public class CellLayout extends ViewGroup {
         if (mBackground.getAlpha() > 0) {
             mBackground.draw(canvas);
         }
+        PrismLauncherRenderer.drawCellGrid(
+                canvas, this, mCountX, mCountY, mCellWidth, mCellHeight,
+                mBorderSpace.x, mBorderSpace.y);
 
         if (DEBUG_VISUALIZE_OCCUPIED) {
             Rect cellBounds = new Rect();

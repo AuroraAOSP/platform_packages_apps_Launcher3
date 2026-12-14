@@ -102,7 +102,8 @@ import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.ItemInfoMatcher.forFolderMatch;
 import static com.android.launcher3.util.SettingsCache.TOUCHPAD_NATURAL_SCROLLING;
 
-import com.android.launcher3.pixelmotion.PixelWorkspaceShift; // AuroraOS: PixelMotionSuite motion
+import com.android.launcher3.pixelmotion.PixelWorkspaceShift;
+import com.android.launcher3.prism.host.PrismGuestViewportController; // AuroraOS: PixelMotionSuite motion
 import android.animation.Animator;
 import android.animation.AnimatorSet;
 import android.animation.ValueAnimator;
@@ -328,6 +329,7 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Thunk
     Hotseat mHotseat;
+    @Nullable private PrismGuestViewportController mPrismGuestViewport;
 
     private DropTargetBar mDropTargetBar;
 
@@ -1130,6 +1132,7 @@ public class Launcher extends StatefulActivity<LauncherState>
         mLauncherUiState.setIsResumedActivity(true);
         DragView.removeAllViews(this);
         PixelWorkspaceShift.settleIfRaised(this); // AuroraOS: PixelMotionSuite motion settle a lifted workspace on resume
+        if (mPrismGuestViewport != null) mPrismGuestViewport.onResume();
         TraceHelper.INSTANCE.endSection();
     }
 
@@ -1145,6 +1148,7 @@ public class Launcher extends StatefulActivity<LauncherState>
         mDropTargetBar.animateToVisibility(false);
 
         mAppWidgetHolder.setActivityResumed(false);
+        if (mPrismGuestViewport != null) mPrismGuestViewport.onPause();
     }
 
     /**
@@ -1196,6 +1200,8 @@ public class Launcher extends StatefulActivity<LauncherState>
         mOverviewPanel = findViewById(R.id.overview_panel);
         mHotseat = findViewById(R.id.hotseat);
         mHotseat.setWorkspace(mWorkspace);
+        mPrismGuestViewport = new PrismGuestViewportController(this);
+        mPrismGuestViewport.attachToLauncher();
 
         // Setup the drag layer
         mDragLayer.setup(mDragController, mWorkspace);
@@ -1621,6 +1627,10 @@ public class Launcher extends StatefulActivity<LauncherState>
         modelCallbacks.clearPendingBinds();
         LauncherAppState.getIDP(this).removeOnChangeListener(this);
         mOverlayManager.onActivityDestroyed();
+        if (mPrismGuestViewport != null) {
+            mPrismGuestViewport.destroy();
+            mPrismGuestViewport = null;
+        }
         PillColorProvider.getInstance(mWorkspace.getContext()).unregisterObserver();
     }
 
