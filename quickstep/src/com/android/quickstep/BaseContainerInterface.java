@@ -405,6 +405,30 @@ public abstract class BaseContainerInterface<STATE_TYPE extends BaseState<STATE_
                     Gravity.CENTER,
                     outRect,
                     orientationHandler);
+            // AuroraOS: PixelMotionSuite v2.6 OverviewLayout — keep task cards cleanly above dock shelf
+            if (com.android.launcher3.pixelmotion.PixelMotionPrefs.recentsDockEnabled(context)) {
+                com.android.launcher3.pixelmotion.PrismMotionConfig.RecentsDock dockCfg =
+                        com.android.launcher3.pixelmotion.PrismMotionConfig.current(context).recentsDock;
+                if (dockCfg.fitTaskAboveShelf
+                        && orientationHandler.isLayoutNaturalToLauncher()
+                        && dp.getDeviceProperties().getHeightPx() >= dp.getDeviceProperties().getWidthPx()) {
+                    int shelfH = com.android.launcher3.pixelmotion.recents.RecentsDockHost
+                            .computePortraitShelfHeightPx(context, dp);
+                    int bottomLimit = dp.getDeviceProperties().getHeightPx() - shelfH;
+                    int minTop = dp.getInsets().top + taskMargin;
+                    int[] fitted = com.android.launcher3.pixelmotion.recents.ShelfGeometry.fit(
+                            outRect.left, outRect.top, outRect.right, outRect.bottom,
+                            minTop, bottomLimit);
+                    outRect.set(fitted[0], fitted[1], fitted[2], fitted[3]);
+                }
+                if (Math.abs(dockCfg.cardScale - 1.0f) > 0.005f && !outRect.isEmpty()) {
+                    int cx = outRect.centerX();
+                    int cy = outRect.centerY();
+                    int halfW = Math.max(1, Math.round(outRect.width() * 0.5f * dockCfg.cardScale));
+                    int halfH = Math.max(1, Math.round(outRect.height() * 0.5f * dockCfg.cardScale));
+                    outRect.set(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+                }
+            }
         }
     }
 

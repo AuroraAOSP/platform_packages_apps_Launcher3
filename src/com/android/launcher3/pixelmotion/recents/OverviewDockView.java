@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2026 AuroraOS
+ * SPDX-FileCopyrightText: 2026 AuroraAOSP
  * SPDX-License-Identifier: Apache-2.0
  */
 package com.android.launcher3.pixelmotion.recents;
@@ -16,12 +16,13 @@ import android.widget.LinearLayout;
 
 import com.android.launcher3.glass.PrismKyantGlass;
 import com.android.launcher3.pixelmotion.PrismMotionConfig;
+import com.android.launcher3.pixelmotion.appearance.PrismCapsuleCorners;
 
 import java.util.List;
 
 /**
  * Capsule dock view rendered in Overview, parameterized by Prism `system.motion.v1`
- * (`recentsDock.iconSizeDp`, `cornerRadiusDp`, `useGlass`, `edgeMode`).
+ * (`recentsDock` + `appearance.continuousCorners`).
  */
 public final class OverviewDockView extends LinearLayout {
     private int mEdge = DockEdge.EDGE_BOTTOM;
@@ -43,6 +44,7 @@ public final class OverviewDockView extends LinearLayout {
         int padV = Math.round(10f * density);
         setPadding(padH, padV, padH, padV);
 
+        PrismMotionConfig.Appearance app = PrismMotionConfig.current(getContext()).appearance;
         float cornerPx = cfg.cornerRadiusDp * density;
         boolean night = (getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
@@ -60,6 +62,9 @@ public final class OverviewDockView extends LinearLayout {
         } else {
             PrismKyantGlass.detach(this);
             applySolidFallback.run();
+        }
+        if (app.enabled && app.continuousCorners && app.applyToRecents) {
+            PrismCapsuleCorners.applyOutline(this, cornerPx, app.smoothness);
         }
         setElevation(8f * density);
 
@@ -105,7 +110,7 @@ public final class OverviewDockView extends LinearLayout {
         float clamped = Math.max(0f, Math.min(1f, rawProgress));
         float eased = cfg.entryCurve.getInterpolation(clamped);
         float density = getResources().getDisplayMetrics().density;
-        float margin = 32f * density;
+        float margin = Math.max(16f, cfg.bottomMarginDp + 12f) * density;
         float outX = DockEdge.slideOutX(mEdge, Math.max(getWidth(), 72f * density), margin);
         float outY = DockEdge.slideOutY(mEdge, Math.max(getHeight(), 72f * density), margin);
         setTranslationX(outX * (1f - eased));

@@ -168,7 +168,10 @@ public class LauncherRecentsView extends RecentsView<QuickstepLauncher, Launcher
             boolean showDock = toState == OVERVIEW && !toState.displayOverviewTasksAsGrid(mContainer.getDeviceProfile());
             com.android.launcher3.pixelmotion.recents.RecentsDockHost
                     .forLauncher((com.android.launcher3.Launcher) mContainer)
-                    .onOverviewStateChanged(showDock, getPagedViewOrientedState().getRecentsActivityRotation());
+                    .onOverviewStateChanged(
+                            showDock,
+                            getPagedViewOrientedState().getTouchRotation(),
+                            getPagedViewOrientedState().getDisplayRotation());
         }
     }
 

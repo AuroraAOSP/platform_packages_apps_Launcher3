@@ -197,6 +197,16 @@ class CosClockView(context: Context) : View(context) {
         refresh()
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (isAttachedToWindow) syncGlassTransform()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && isAttachedToWindow) syncGlassTransform()
+    }
+
     override fun onDetachedFromWindow() {
         runCatching { viewTreeObserver.removeOnPreDrawListener(preDrawListener) }
         glassActive = false
@@ -231,6 +241,7 @@ class CosClockView(context: Context) : View(context) {
         PrismLauncherClockGlass.invalidateConfig()
         time = CosClock.time(context)
         date = SimpleDateFormat("d MMM EEE", Locale.getDefault()).format(Date())
+        if (isAttachedToWindow) syncGlassTransform()
         invalidate()
     }
 
@@ -315,7 +326,7 @@ class CosClockView(context: Context) : View(context) {
             glass.hideOnly()
             return false
         }
-        if (!isVis) {
+        if (!isVis || sx < 0.5f || sy < 0.5f) {
             glass.hideOnly()
             return false
         }

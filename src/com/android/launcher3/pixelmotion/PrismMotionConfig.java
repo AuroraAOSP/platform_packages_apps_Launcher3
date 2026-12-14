@@ -4,7 +4,10 @@
  */
 package com.android.launcher3.pixelmotion;
 
+import android.content.Context;
 import android.os.SystemClock;
+import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.animation.Interpolator;
 
@@ -16,21 +19,23 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 
 /**
  * Lightweight, zero-dependency Launcher3 reader for Prism Engine's `system.motion.v1` channel
- * (`/data/system/prism/active/motion.json`).
+ * (`/data/system/prism/active/motion.json`) layered with live user customization from
+ * {@code Settings.Secure.aurora_prism_motion_json}.
  *
- * Follows the same staging contract as `PrismLauncherIcons` and `PrismSystemTheme`:
- * - Checks `safe_mode.flag` (bypasses external pack immediately when armed).
- * - Polls `generation.txt` at most once per {@link #POLL_MS} to stay cheap on hot animation paths.
- * - Re-clamps every physical parameter locally so malformed JSON can never produce NaN,
- *   zero-division, or stuck animations.
- * - Compiles declarative {@link CurveSpec} (`preset`, `cubic`, `piecewise`, `expression`) once
- *   per theme generation into reusable {@link Interpolator} instances.
+ * Priority:
+ * 1. `safe_mode.flag` (bypasses external pack & user override immediately when armed).
+ * 2. Live user customization in `Settings.Secure.aurora_prism_motion_json` (deep-merged over pack).
+ * 3. Active Prism theme pack `/data/system/prism/active/motion.json` (or `system/motion.json`).
+ * 4. Built-in PixelMotionSuite v2.6 defaults.
  */
 public final class PrismMotionConfig {
     private static final String TAG = "PrismMotionConfig";
+    public static final String SECURE_MOTION_JSON = "aurora_prism_motion_json";
+
     private static final String ROOT = "/data/system/prism";
     private static final String ACTIVE = ROOT + "/active";
     private static final File SAFE_MODE_FLAG = new File(ROOT, "safe_mode.flag");
@@ -41,22 +46,29 @@ public final class PrismMotionConfig {
 
     private static volatile Snapshot sCached = Snapshot.DEFAULT;
     private static volatile long sGeneration = Long.MIN_VALUE;
+    private static volatile String sLastOverrideRaw = "";
     private static volatile long sLastCheckMs = 0L;
 
     private PrismMotionConfig() {}
 
     @NonNull
     public static Snapshot current() {
-        maybeRefresh();
+        return current(null);
+    }
+
+    @NonNull
+    public static Snapshot current(@Nullable Context context) {
+        maybeRefresh(context);
         return sCached;
     }
 
     public static void invalidate() {
         sLastCheckMs = 0L;
         sGeneration = Long.MIN_VALUE;
+        sLastOverrideRaw = null;
     }
 
-    private static void maybeRefresh() {
+    private static void maybeRefresh(@Nullable Context context) {
         long now = SystemClock.uptimeMillis();
         if (sLastCheckMs != 0L && now - sLastCheckMs < POLL_MS) {
             return;
@@ -69,35 +81,90 @@ public final class PrismMotionConfig {
             sLastCheckMs = now;
             if (SAFE_MODE_FLAG.exists()) {
                 sGeneration = Long.MIN_VALUE;
+                sLastOverrideRaw = "";
                 sCached = Snapshot.DEFAULT;
                 return;
             }
             long gen = readGeneration();
-            if (gen == Long.MIN_VALUE) {
-                sGeneration = Long.MIN_VALUE;
-                sCached = Snapshot.DEFAULT;
-                return;
-            }
-            if (gen == sGeneration) {
+            String overrideRaw = readSecureOverride(context);
+            if (gen == sGeneration && TextUtils.equals(overrideRaw, sLastOverrideRaw)) {
                 return;
             }
             sGeneration = gen;
-            File src = MOTION_FILE_PRIMARY.isFile() ? MOTION_FILE_PRIMARY
-                    : (MOTION_FILE_ALT.isFile() ? MOTION_FILE_ALT : null);
-            if (src == null) {
+            sLastOverrideRaw = overrideRaw;
+
+            JSONObject merged = null;
+            boolean fromPack = false;
+            if (gen != Long.MIN_VALUE) {
+                File src = MOTION_FILE_PRIMARY.isFile() ? MOTION_FILE_PRIMARY
+                        : (MOTION_FILE_ALT.isFile() ? MOTION_FILE_ALT : null);
+                if (src != null) {
+                    try {
+                        merged = new JSONObject(readText(src));
+                        fromPack = true;
+                    } catch (Throwable error) {
+                        Log.w(TAG, "Invalid motion.json; ignoring pack motion", error);
+                    }
+                }
+            }
+            if (!TextUtils.isEmpty(overrideRaw)) {
+                try {
+                    JSONObject userObj = new JSONObject(overrideRaw);
+                    merged = merged == null ? userObj : deepMerge(merged, userObj);
+                    fromPack = true;
+                } catch (Throwable error) {
+                    Log.w(TAG, "Invalid aurora_prism_motion_json override", error);
+                }
+            }
+            if (merged == null) {
                 sCached = Snapshot.DEFAULT;
                 return;
             }
             try {
-                String raw = readText(src);
-                JSONObject json = new JSONObject(raw);
-                sCached = Snapshot.parse(json);
-                Log.i(TAG, "Loaded system.motion.v1 gen=" + gen + " preset=" + sCached.preset);
+                sCached = Snapshot.parse(merged, fromPack);
+                Log.i(TAG, "Loaded system.motion.v1 gen=" + gen
+                        + " override=" + (!TextUtils.isEmpty(overrideRaw))
+                        + " preset=" + sCached.preset);
             } catch (Throwable error) {
-                Log.w(TAG, "Invalid motion.json; falling back to defaults", error);
+                Log.w(TAG, "Failed to parse merged motion config; falling back to defaults", error);
                 sCached = Snapshot.DEFAULT;
             }
         }
+    }
+
+    private static String readSecureOverride(@Nullable Context context) {
+        if (context == null) return sLastOverrideRaw != null ? sLastOverrideRaw : "";
+        try {
+            String raw = Settings.Secure.getString(
+                    context.getApplicationContext().getContentResolver(), SECURE_MOTION_JSON);
+            return raw == null ? "" : raw.trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static JSONObject deepMerge(JSONObject base, JSONObject overlay) {
+        JSONObject out = new JSONObject();
+        try {
+            Iterator<String> baseKeys = base.keys();
+            while (baseKeys.hasNext()) {
+                String k = baseKeys.next();
+                out.put(k, base.get(k));
+            }
+            Iterator<String> overKeys = overlay.keys();
+            while (overKeys.hasNext()) {
+                String k = overKeys.next();
+                Object val = overlay.get(k);
+                Object existing = out.opt(k);
+                if (val instanceof JSONObject && existing instanceof JSONObject) {
+                    out.put(k, deepMerge((JSONObject) existing, (JSONObject) val));
+                } else {
+                    out.put(k, val);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private static long readGeneration() {
@@ -246,7 +313,8 @@ public final class PrismMotionConfig {
 
     public static final class HomeLanding {
         public static final HomeLanding DEFAULT = new HomeLanding(
-                true, 200f, 0.8f, 1.0f, true, true, 15f, IconLayerSpring.DEFAULT);
+                true, 200f, 0.8f, 1.0f, true, true, 15f,
+                true, 1.0f, 1.0f, IconLayerSpring.DEFAULT);
 
         public final boolean enabled;
         public final float stiffness;
@@ -256,10 +324,14 @@ public final class PrismMotionConfig {
         public final boolean redirectFling;
         public final float diagonalMinAngleDeg;
         public final float diagonalSlope;
+        public final boolean interruptOnPageSwipe;
+        public final float wallpaperZoomScale;
+        public final float openingContentScale;
         public final IconLayerSpring iconLayerSpring;
 
         HomeLanding(boolean enabled, float stiffness, float dampingRatio, float settleDampingRatio,
                 boolean forceTopTracking, boolean redirectFling, float diagonalMinAngleDeg,
+                boolean interruptOnPageSwipe, float wallpaperZoomScale, float openingContentScale,
                 IconLayerSpring iconLayerSpring) {
             this.enabled = enabled;
             this.stiffness = clamp(stiffness, 50f, 2000f, 200f);
@@ -269,6 +341,9 @@ public final class PrismMotionConfig {
             this.redirectFling = redirectFling;
             this.diagonalMinAngleDeg = clamp(diagonalMinAngleDeg, 5f, 60f, 15f);
             this.diagonalSlope = (float) Math.tan(Math.toRadians(this.diagonalMinAngleDeg));
+            this.interruptOnPageSwipe = interruptOnPageSwipe;
+            this.wallpaperZoomScale = clamp(wallpaperZoomScale, 0.5f, 2.0f, 1.0f);
+            this.openingContentScale = clamp(openingContentScale, 0.85f, 1.15f, 1.0f);
             this.iconLayerSpring = iconLayerSpring;
         }
 
@@ -282,6 +357,9 @@ public final class PrismMotionConfig {
                     o.optBoolean("forceTopTracking", DEFAULT.forceTopTracking),
                     o.optBoolean("redirectFling", DEFAULT.redirectFling),
                     clamp(o.optDouble("diagonalMinAngleDeg", DEFAULT.diagonalMinAngleDeg), 5f, 60f, 15f),
+                    o.optBoolean("interruptOnPageSwipe", DEFAULT.interruptOnPageSwipe),
+                    clamp(o.optDouble("wallpaperZoomScale", DEFAULT.wallpaperZoomScale), 0.5f, 2.0f, 1.0f),
+                    clamp(o.optDouble("openingContentScale", DEFAULT.openingContentScale), 0.85f, 1.15f, 1.0f),
                     IconLayerSpring.parse(o.optJSONObject("iconLayerSpring")));
         }
     }
@@ -339,7 +417,7 @@ public final class PrismMotionConfig {
 
     public static final class RecentsDock {
         public static final RecentsDock DEFAULT = new RecentsDock(
-                true, "auto", 5, 52, 28, 1.2f,
+                true, "auto", 5, 52, 28, 14f, 16f, 14f, 1.2f,
                 createOverviewOvershoot(1.2f), true, 1.0f, true, true);
 
         public final boolean enabled;
@@ -347,6 +425,9 @@ public final class PrismMotionConfig {
         public final int maxIcons;
         public final int iconSizeDp;
         public final int cornerRadiusDp;
+        public final float edgeInsetDp;
+        public final float bottomMarginDp;
+        public final float cardGapDp;
         public final float entryOvershoot;
         public final Interpolator entryCurve;
         public final boolean fitTaskAboveShelf;
@@ -355,14 +436,23 @@ public final class PrismMotionConfig {
         public final boolean useGlass;
 
         RecentsDock(boolean enabled, String edgeMode, int maxIcons, int iconSizeDp,
-                int cornerRadiusDp, float entryOvershoot, Interpolator entryCurve,
+                int cornerRadiusDp, float edgeInsetDp, float bottomMarginDp, float cardGapDp,
+                float entryOvershoot, Interpolator entryCurve,
                 boolean fitTaskAboveShelf, float cardScale, boolean floatLaunchEnabled,
                 boolean useGlass) {
             this.enabled = enabled;
-            this.edgeMode = ("bottom".equals(edgeMode) || "right".equals(edgeMode)) ? edgeMode : "auto";
+            if ("bottom".equals(edgeMode) || "right".equals(edgeMode)
+                    || "left".equals(edgeMode) || "top".equals(edgeMode)) {
+                this.edgeMode = edgeMode;
+            } else {
+                this.edgeMode = "auto";
+            }
             this.maxIcons = clampInt(maxIcons, 3, 8);
             this.iconSizeDp = clampInt(iconSizeDp, 36, 72);
             this.cornerRadiusDp = clampInt(cornerRadiusDp, 0, 48);
+            this.edgeInsetDp = clamp(edgeInsetDp, 0f, 48f, 14f);
+            this.bottomMarginDp = clamp(bottomMarginDp, 0f, 64f, 16f);
+            this.cardGapDp = clamp(cardGapDp, 4f, 48f, 14f);
             this.entryOvershoot = clamp(entryOvershoot, 0f, 3f, 1.2f);
             this.entryCurve = entryCurve;
             this.fitTaskAboveShelf = fitTaskAboveShelf;
@@ -381,12 +471,146 @@ public final class PrismMotionConfig {
                     o.optInt("maxIcons", DEFAULT.maxIcons),
                     o.optInt("iconSizeDp", DEFAULT.iconSizeDp),
                     o.optInt("cornerRadiusDp", DEFAULT.cornerRadiusDp),
+                    clamp(o.optDouble("edgeInsetDp", DEFAULT.edgeInsetDp), 0f, 48f, 14f),
+                    clamp(o.optDouble("bottomMarginDp", DEFAULT.bottomMarginDp), 0f, 64f, 16f),
+                    clamp(o.optDouble("cardGapDp", DEFAULT.cardGapDp), 4f, 48f, 14f),
                     overshoot,
                     compileCurve(o.optJSONObject("entryCurve"), fallbackCurve),
                     o.optBoolean("fitTaskAboveShelf", DEFAULT.fitTaskAboveShelf),
                     clamp(o.optDouble("cardScale", DEFAULT.cardScale), 0.7f, 1.15f, 1.0f),
                     o.optBoolean("floatLaunchEnabled", DEFAULT.floatLaunchEnabled),
                     o.optBoolean("useGlass", DEFAULT.useGlass));
+        }
+    }
+
+    public static final class Appearance {
+        public static final Appearance DEFAULT = new Appearance(
+                true, true, 0.6f, 24f, true, true, true, true, true);
+
+        public final boolean enabled;
+        public final boolean continuousCorners;
+        public final float smoothness;
+        public final float cornerRadiusDp;
+        public final boolean applyToRecents;
+        public final boolean applyToIcons;
+        public final boolean applyToNotifications;
+        public final boolean applyToQs;
+        public final boolean applyToVolume;
+
+        Appearance(boolean enabled, boolean continuousCorners, float smoothness,
+                float cornerRadiusDp, boolean applyToRecents, boolean applyToIcons,
+                boolean applyToNotifications, boolean applyToQs, boolean applyToVolume) {
+            this.enabled = enabled;
+            this.continuousCorners = continuousCorners;
+            this.smoothness = clamp(smoothness, 0f, 1f, 0.6f);
+            this.cornerRadiusDp = clamp(cornerRadiusDp, 0f, 48f, 24f);
+            this.applyToRecents = applyToRecents;
+            this.applyToIcons = applyToIcons;
+            this.applyToNotifications = applyToNotifications;
+            this.applyToQs = applyToQs;
+            this.applyToVolume = applyToVolume;
+        }
+
+        static Appearance parse(@Nullable JSONObject o) {
+            if (o == null) return DEFAULT;
+            return new Appearance(
+                    o.optBoolean("enabled", DEFAULT.enabled),
+                    o.optBoolean("continuousCorners", DEFAULT.continuousCorners),
+                    clamp(o.optDouble("smoothness", DEFAULT.smoothness), 0f, 1f, 0.6f),
+                    clamp(o.optDouble("cornerRadiusDp", DEFAULT.cornerRadiusDp), 0f, 48f, 24f),
+                    o.optBoolean("applyToRecents", DEFAULT.applyToRecents),
+                    o.optBoolean("applyToIcons", DEFAULT.applyToIcons),
+                    o.optBoolean("applyToNotifications", DEFAULT.applyToNotifications),
+                    o.optBoolean("applyToQs", DEFAULT.applyToQs),
+                    o.optBoolean("applyToVolume", DEFAULT.applyToVolume));
+        }
+    }
+
+    public static final class AssistCorners {
+        public static final AssistCorners DEFAULT = new AssistCorners(
+                true, true, true, 3.0f, 22f, 0.72f);
+
+        public final boolean enabled;
+        public final boolean showOnHome;
+        public final boolean showOnLockscreen;
+        public final float strokeWidthDp;
+        public final float lengthDp;
+        public final float alpha;
+
+        AssistCorners(boolean enabled, boolean showOnHome, boolean showOnLockscreen,
+                float strokeWidthDp, float lengthDp, float alpha) {
+            this.enabled = enabled;
+            this.showOnHome = showOnHome;
+            this.showOnLockscreen = showOnLockscreen;
+            this.strokeWidthDp = clamp(strokeWidthDp, 1.5f, 6f, 3.0f);
+            this.lengthDp = clamp(lengthDp, 12f, 44f, 22f);
+            this.alpha = clamp(alpha, 0.15f, 1f, 0.72f);
+        }
+
+        static AssistCorners parse(@Nullable JSONObject o) {
+            if (o == null) return DEFAULT;
+            return new AssistCorners(
+                    o.optBoolean("enabled", DEFAULT.enabled),
+                    o.optBoolean("showOnHome", DEFAULT.showOnHome),
+                    o.optBoolean("showOnLockscreen", DEFAULT.showOnLockscreen),
+                    clamp(o.optDouble("strokeWidthDp", DEFAULT.strokeWidthDp), 1.5f, 6f, 3.0f),
+                    clamp(o.optDouble("lengthDp", DEFAULT.lengthDp), 12f, 44f, 22f),
+                    clamp(o.optDouble("alpha", DEFAULT.alpha), 0.15f, 1f, 0.72f));
+        }
+    }
+
+    public static final class Navigation {
+        public static final Navigation DEFAULT = new Navigation(
+                true, true, 72f, 2f, 6f, true);
+
+        public final boolean enabled;
+        public final boolean classicPill;
+        public final float pillWidthDp;
+        public final float pillHeightDp;
+        public final float pillBottomMarginDp;
+        public final boolean minInset1Px;
+
+        Navigation(boolean enabled, boolean classicPill, float pillWidthDp,
+                float pillHeightDp, float pillBottomMarginDp, boolean minInset1Px) {
+            this.enabled = enabled;
+            this.classicPill = classicPill;
+            this.pillWidthDp = clamp(pillWidthDp, 40f, 160f, 72f);
+            this.pillHeightDp = clamp(pillHeightDp, 1.5f, 6f, 2f);
+            this.pillBottomMarginDp = clamp(pillBottomMarginDp, 2f, 18f, 6f);
+            this.minInset1Px = minInset1Px;
+        }
+
+        static Navigation parse(@Nullable JSONObject o) {
+            if (o == null) return DEFAULT;
+            return new Navigation(
+                    o.optBoolean("enabled", DEFAULT.enabled),
+                    o.optBoolean("classicPill", DEFAULT.classicPill),
+                    clamp(o.optDouble("pillWidthDp", DEFAULT.pillWidthDp), 40f, 160f, 72f),
+                    clamp(o.optDouble("pillHeightDp", DEFAULT.pillHeightDp), 1.5f, 6f, 2f),
+                    clamp(o.optDouble("pillBottomMarginDp", DEFAULT.pillBottomMarginDp), 2f, 18f, 6f),
+                    o.optBoolean("minInset1Px", DEFAULT.minInset1Px));
+        }
+    }
+
+    public static final class PortraitVolume {
+        public static final PortraitVolume DEFAULT = new PortraitVolume(false, 0f, 0f);
+
+        public final boolean enabled;
+        public final float offsetDp;
+        public final float lengthDp;
+
+        PortraitVolume(boolean enabled, float offsetDp, float lengthDp) {
+            this.enabled = enabled;
+            this.offsetDp = clamp(offsetDp, -160f, 160f, 0f);
+            this.lengthDp = clamp(lengthDp, 0f, 360f, 0f);
+        }
+
+        static PortraitVolume parse(@Nullable JSONObject o) {
+            if (o == null) return DEFAULT;
+            return new PortraitVolume(
+                    o.optBoolean("enabled", DEFAULT.enabled),
+                    clamp(o.optDouble("offsetDp", DEFAULT.offsetDp), -160f, 160f, 0f),
+                    clamp(o.optDouble("lengthDp", DEFAULT.lengthDp), 0f, 360f, 0f));
         }
     }
 
@@ -425,7 +649,9 @@ public final class PrismMotionConfig {
         public static final Snapshot DEFAULT = new Snapshot(
                 false, "pixel_a10",
                 Opening.DEFAULT, HomeLanding.DEFAULT, WorkspaceShift.DEFAULT,
-                PageRecoil.DEFAULT, RecentsDock.DEFAULT, SplashLayers.DEFAULT);
+                PageRecoil.DEFAULT, RecentsDock.DEFAULT, SplashLayers.DEFAULT,
+                Appearance.DEFAULT, AssistCorners.DEFAULT, Navigation.DEFAULT,
+                PortraitVolume.DEFAULT);
 
         public final boolean fromPack;
         public final String preset;
@@ -435,10 +661,16 @@ public final class PrismMotionConfig {
         public final PageRecoil pageRecoil;
         public final RecentsDock recentsDock;
         public final SplashLayers splashLayers;
+        public final Appearance appearance;
+        public final AssistCorners assistCorners;
+        public final Navigation navigation;
+        public final PortraitVolume portraitVolume;
 
         Snapshot(boolean fromPack, String preset, Opening opening, HomeLanding homeLanding,
                 WorkspaceShift workspaceShift, PageRecoil pageRecoil,
-                RecentsDock recentsDock, SplashLayers splashLayers) {
+                RecentsDock recentsDock, SplashLayers splashLayers,
+                Appearance appearance, AssistCorners assistCorners,
+                Navigation navigation, PortraitVolume portraitVolume) {
             this.fromPack = fromPack;
             this.preset = preset;
             this.opening = opening;
@@ -447,18 +679,26 @@ public final class PrismMotionConfig {
             this.pageRecoil = pageRecoil;
             this.recentsDock = recentsDock;
             this.splashLayers = splashLayers;
+            this.appearance = appearance;
+            this.assistCorners = assistCorners;
+            this.navigation = navigation;
+            this.portraitVolume = portraitVolume;
         }
 
-        static Snapshot parse(JSONObject o) {
+        static Snapshot parse(JSONObject o, boolean fromPack) {
             return new Snapshot(
-                    true,
+                    fromPack,
                     o.optString("preset", "pixel_a10"),
                     Opening.parse(o.optJSONObject("opening")),
                     HomeLanding.parse(o.optJSONObject("homeLanding")),
                     WorkspaceShift.parse(o.optJSONObject("workspaceShift")),
                     PageRecoil.parse(o.optJSONObject("pageRecoil")),
                     RecentsDock.parse(o.optJSONObject("recentsDock")),
-                    SplashLayers.parse(o.optJSONObject("splashLayers")));
+                    SplashLayers.parse(o.optJSONObject("splashLayers")),
+                    Appearance.parse(o.optJSONObject("appearance")),
+                    AssistCorners.parse(o.optJSONObject("assistCorners")),
+                    Navigation.parse(o.optJSONObject("navigation")),
+                    PortraitVolume.parse(o.optJSONObject("portraitVolume")));
         }
     }
 
