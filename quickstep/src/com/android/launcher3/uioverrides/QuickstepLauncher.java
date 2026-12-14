@@ -947,6 +947,17 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
         if (ti != null) {
             ti.onLauncherPause();
         }
+        if (mCosClockPlacer != null && mCosClockPlacer.getUnlockController() != null) {
+            mCosClockPlacer.getUnlockController().clearClockState();
+        }
+    }
+
+    @Override
+    public void onPageEndTransition() {
+        super.onPageEndTransition();
+        if (mCosClockPlacer != null && mCosClockPlacer.getUnlockController() != null) {
+            mCosClockPlacer.getUnlockController().dispatchClockState();
+        }
     }
 
     @Override

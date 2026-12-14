@@ -291,6 +291,9 @@ class CosClockView(context: Context) : View(context) {
             visibleRect.width() >= 8 && visibleRect.height() >= 8
         val (sx, sy) = PrismLauncherClockGlass.effectiveScale(this)
         val loc = IntArray(2).also { getLocationInSurface(it) }
+        val locWin = IntArray(2).also { getLocationInWindow(it) }
+        val winToSurfX = loc[0] - locWin[0]
+        val winToSurfY = loc[1] - locWin[1]
         val w = FluidDigits.width(time, pose.textSize)
         val h = pose.textSize * CosClock.heightEm(pose.height)
         val pad = (pose.textSize * 0.14f).coerceAtLeast(10f)
@@ -322,7 +325,7 @@ class CosClockView(context: Context) : View(context) {
             glass.release()
             return false
         }
-        if (!takeOver && !PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
+        if (!PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
             glass.hideOnly()
             return false
         }
@@ -331,10 +334,14 @@ class CosClockView(context: Context) : View(context) {
             return false
         }
 
-        val clipL = floor((visibleRect.left - surfLeft) / sx).toInt().coerceIn(0, bufW)
-        val clipT = floor((visibleRect.top - surfTop) / sy).toInt().coerceIn(0, bufH)
-        val clipR = ceil((visibleRect.right - surfLeft) / sx).toInt().coerceIn(clipL, bufW)
-        val clipB = ceil((visibleRect.bottom - surfTop) / sy).toInt().coerceIn(clipT, bufH)
+        val visSurfL = visibleRect.left + winToSurfX
+        val visSurfT = visibleRect.top + winToSurfY
+        val visSurfR = visibleRect.right + winToSurfX
+        val visSurfB = visibleRect.bottom + winToSurfY
+        val clipL = floor((visSurfL - surfLeft) / sx).toInt().coerceIn(0, bufW)
+        val clipT = floor((visSurfT - surfTop) / sy).toInt().coerceIn(0, bufH)
+        val clipR = ceil((visSurfR - surfLeft) / sx).toInt().coerceIn(clipL, bufW)
+        val clipB = ceil((visSurfB - surfTop) / sy).toInt().coerceIn(clipT, bufH)
         if (clipR - clipL < 8 || clipB - clipT < 8) {
             glass.hideOnly()
             return false
@@ -353,7 +360,8 @@ class CosClockView(context: Context) : View(context) {
             scaleY = sy,
             clipRect = localClip,
         ) { maskCanvas ->
-            CosClock.draw(maskCanvas, digitPaint, time, localPose, tint, 1f)
+            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            CosClock.draw(maskCanvas, maskPaint, time, localPose, Color.WHITE, 1f)
         }
     }
 

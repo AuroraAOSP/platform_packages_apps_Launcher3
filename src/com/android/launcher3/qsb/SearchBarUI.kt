@@ -27,11 +27,10 @@ object SearchBarUI {
         val glass = PrismKyantGlass.isEnabled(PrismKyantGlass.Scope.LAUNCHER_SEARCH)
         view.background = createBackground(view.context, insetVerticalPadding, glass)
         if (glass) {
-            // Home QSB (`!insetVerticalPadding`) sits directly over the Wallpaper window with no
-            // window blur -> use cross-window SurfaceControl SAMPLE_BEHIND.
-            // All Apps search bar (`insetVerticalPadding`) sits ABOVE QuickstepLauncher's
-            // backgroundBlurRadius & ScrimView -> MUST use in-window View backdrop effect
-            // (a SurfaceControl at z=-1 would be hidden behind Launcher's own blur & scrim!).
+            // Use cross-window Region Glass (BackgroundBlurDrawable + SurfaceFlinger postProcess)
+            // for BOTH Home QSB and All Apps search bar. SkiaRenderEngine reuses
+            // temporaryBlurredImage when window backgroundBlurRadius > 0, so Region Glass
+            // refracts the live wallpaper behind All Apps instead of a flat HWUI scrim.
             val verticalInset = if (insetVerticalPadding) {
                 view.resources.getDimensionPixelSize(R.dimen.uwu_qsb_widget_vertical_padding)
             } else {
@@ -42,7 +41,7 @@ object SearchBarUI {
                 PrismKyantGlass.Scope.LAUNCHER_SEARCH,
                 -1f,
                 { view.background = createBackground(view.context, insetVerticalPadding, false) },
-                !insetVerticalPadding,
+                true,
                 verticalInset,
             )
         } else {

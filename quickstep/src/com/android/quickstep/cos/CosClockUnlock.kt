@@ -101,6 +101,12 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         SystemUiProxy.INSTANCE.get(launcher).notifySysuiSmartspaceStateUpdated(state)
     }
 
+    fun clearClockState() {
+        PrismLauncherClockGlass.clearSnapshot(launcher)
+        val emptyState = SmartspaceState().apply { visibleOnScreen = false }
+        SystemUiProxy.INSTANCE.get(launcher).notifySysuiSmartspaceStateUpdated(emptyState)
+    }
+
     private fun content(): List<View> = listOfNotNull(launcher.workspace, launcher.hotseat)
 
     private fun prepare(bounds: Rect?, fontHeight: Int) {
@@ -112,6 +118,7 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
             it.scaleY = ZOOM
             it.alpha = 0f
         }
+        flight?.restoreHost()
         flight?.remove()
         flight = null
         val widget = landingClock()
@@ -220,11 +227,13 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         val stateOk = launcher.isInState(LauncherState.NORMAL) ||
             launcher.stateManager?.targetState == LauncherState.NORMAL
         if (!stateOk) return null
-        val candidatePages = linkedSetOf(workspace.nextPage, workspace.currentPage, 0)
-        for (idx in candidatePages) {
-            if (idx in 0 until workspace.pageCount) {
-                findWidgetOnPage(workspace.getPageAt(idx) as? CellLayout)?.let { return it }
-            }
+        val activePage = if (workspace.nextPage != com.android.launcher3.PagedView.INVALID_PAGE) {
+            workspace.nextPage
+        } else {
+            workspace.currentPage
+        }
+        if (activePage in 0 until workspace.pageCount) {
+            findWidgetOnPage(workspace.getPageAt(activePage) as? CellLayout)?.let { return it }
         }
         return null
     }
@@ -279,6 +288,8 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
         }
 
         abstract fun land()
+
+        open fun restoreHost() {}
 
         protected fun liveClock(): Pair<RectF, Float>? = widget?.clockRectIn(layer)
 
@@ -356,6 +367,11 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
             }
         }
 
+        override fun restoreHost() {
+            clock.digitsShown = true
+            clock.dateAlpha = 1f
+        }
+
         override fun land() {
             flying = false
             clock.digitsShown = true
@@ -382,6 +398,10 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
 
         init {
             widget.setClockHidden(true)
+        }
+
+        override fun restoreHost() {
+            widget?.setClockHidden(false)
         }
 
         override fun onDraw(canvas: Canvas) {

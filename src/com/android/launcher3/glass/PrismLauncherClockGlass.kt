@@ -133,6 +133,7 @@ class PrismLauncherClockGlass {
             return false
         }
         consecutiveFailures = 0
+        layerShown = true
         val previous = activeInstance
         if (previous != null && previous !== this) previous.hideOnly()
         activeInstance = this
@@ -140,9 +141,13 @@ class PrismLauncherClockGlass {
         return true
     }
 
-    fun isActiveOwner(): Boolean = activeInstance === this && glyphLayer?.isValid == true
+    @Volatile private var layerShown = false
+
+    fun isActiveOwner(): Boolean = activeInstance === this && layerShown && glyphLayer?.isValid == true
 
     fun hideOnly() {
+        layerShown = false
+        if (activeInstance === this) activeInstance = null
         glyphLayer?.let { sc ->
             runCatching {
                 val tx = SurfaceControl.Transaction()
@@ -312,6 +317,7 @@ class PrismLauncherClockGlass {
     }
 
     private fun releaseSurfaceOnly() {
+        layerShown = false
         glyphSurface?.release()
         glyphSurface = null
         glyphLayer?.let { sc ->
@@ -349,10 +355,28 @@ class PrismLauncherClockGlass {
         fun shouldShowHomeClockGlass(view: View): Boolean {
             if (!view.isAttachedToWindow || !view.isShown) return false
             val launcher = runCatching { Launcher.getLauncher(view.context) }.getOrNull() ?: return true
-            if (!launcher.isInState(LauncherState.NORMAL)) return false
+            if (!launcher.stateManager.isInStableState(LauncherState.NORMAL)) return false
+            if (launcher.allAppsController.progress < 0.995f) return false
             if (AbstractFloatingView.getTopOpenView(launcher) != null) return false
             if (launcher.dragController?.isDragging == true) return false
+            if (launcher.workspace?.isPageInTransition == true) return false
             return true
+        }
+
+        @JvmStatic
+        fun clearSnapshot(context: Context) {
+            lastSnapshotMs = 0L
+            lastSnapshotRect.setEmpty()
+            runCatching {
+                context.sendBroadcast(
+                    Intent(ACTION_CLOCK_SNAPSHOT)
+                        .setPackage("com.android.systemui")
+                        .putExtra("left", 0)
+                        .putExtra("top", 0)
+                        .putExtra("right", 0)
+                        .putExtra("bottom", 0)
+                )
+            }
         }
 
         @JvmStatic

@@ -156,8 +156,10 @@ object PrismKyantGlass {
                 float len = length(clamped);
                 return sgn * (len > 0.0001 ? (clamped / len) : float2(0.0, 1.0));
             } else {
-                float gradX = step(cornerCoord.y, cornerCoord.x);
-                return sgn * float2(gradX, 1.0 - gradX);
+                float t = smoothstep(-2.5, 2.5, cornerCoord.x - cornerCoord.y);
+                float2 g = float2(t, 1.0 - t);
+                float len = length(g);
+                return sgn * (len > 0.0001 ? (g / len) : float2(0.7071, 0.7071));
             }
         }
 
@@ -343,8 +345,10 @@ object PrismKyantGlass {
                 float len = length(clamped);
                 return sgn * (len > 0.0001 ? (clamped / len) : float2(0.0, 1.0));
             } else {
-                float gradX = step(cornerCoord.y, cornerCoord.x);
-                return sgn * float2(gradX, 1.0 - gradX);
+                float t = smoothstep(-2.5, 2.5, cornerCoord.x - cornerCoord.y);
+                float2 g = float2(t, 1.0 - t);
+                float len = length(g);
+                return sgn * (len > 0.0001 ? (g / len) : float2(0.7071, 0.7071));
             }
         }
 
@@ -647,11 +651,12 @@ object PrismKyantGlass {
             view.viewRootImpl?.createBackgroundBlurDrawable()
         }.getOrNull()?.also { binding.blurDrawable = it } ?: return false
 
+        val wasHidden = !bd.isVisible || bd.alpha == 0
         bd.setColor(Color.TRANSPARENT)
+        bd.setVisible(true, false)
+        bd.alpha = 255
         bd.setBlurRadius(blurPx)
         bd.setCornerRadius(radius)
-        bd.alpha = 255
-        bd.setVisible(true, false)
         val targetBg = if (binding.verticalInsetPx > 0) {
             InsetDrawable(bd, 0, binding.verticalInsetPx, 0, binding.verticalInsetPx)
         } else {
@@ -659,6 +664,9 @@ object PrismKyantGlass {
         }
         if (view.background !== targetBg) {
             view.background = targetBg
+        }
+        if (wasHidden) {
+            view.postInvalidateOnAnimation()
         }
         return true
     }

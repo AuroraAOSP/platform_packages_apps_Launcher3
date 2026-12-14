@@ -274,7 +274,7 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
                 PrismLauncherClockGlass.publishSnapshot(this, rect)
             }
 
-            if (!takeOver && !PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
+            if (!PrismLauncherClockGlass.shouldShowHomeClockGlass(this)) {
                 glass.hideOnly()
                 if (prev) invalidate()
                 return false
@@ -285,10 +285,13 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
                 return false
             }
 
-            val clipL = floor((visibleRect.left - surfLeft) / sx).toInt().coerceIn(0, bufW)
-            val clipT = floor((visibleRect.top - surfTop) / sy).toInt().coerceIn(0, bufH)
-            val clipR = ceil((visibleRect.right - surfLeft) / sx).toInt().coerceIn(clipL, bufW)
-            val clipB = ceil((visibleRect.bottom - surfTop) / sy).toInt().coerceIn(clipT, bufH)
+            val locWin = IntArray(2).also { getLocationInWindow(it) }
+            val winToSurfX = loc[0] - locWin[0]
+            val winToSurfY = loc[1] - locWin[1]
+            val clipL = floor((visibleRect.left + winToSurfX - surfLeft) / sx).toInt().coerceIn(0, bufW)
+            val clipT = floor((visibleRect.top + winToSurfY - surfTop) / sy).toInt().coerceIn(0, bufH)
+            val clipR = ceil((visibleRect.right + winToSurfX - surfLeft) / sx).toInt().coerceIn(clipL, bufW)
+            val clipB = ceil((visibleRect.bottom + winToSurfY - surfTop) / sy).toInt().coerceIn(clipT, bufH)
             if (clipR - clipL < 8 || clipB - clipT < 8) {
                 glass.hideOnly()
                 if (prev) invalidate()
@@ -315,7 +318,8 @@ class LockscreenClockWidgetView(context: Context) : LauncherAppWidgetHostView(co
         }
 
         override fun onDraw(canvas: Canvas) {
-            if (glassActive) return
+            if (glassActive && glass.isActiveOwner()) return
+            glassActive = false
             val image = image ?: run {
                 glass.hideOnly()
                 return
