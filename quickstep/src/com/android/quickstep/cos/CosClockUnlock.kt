@@ -121,6 +121,9 @@ class CosClockUnlock(private val launcher: QuickstepLauncher) :
             launcher.sendBroadcast(
                 Intent(ACTION_SET_STATUSBAR_CLOCK_HIDDEN)
                     .setPackage("com.android.systemui")
+                    .addFlags(
+                        Intent.FLAG_RECEIVER_REGISTERED_ONLY or Intent.FLAG_RECEIVER_FOREGROUND,
+                    )
                     .putExtra(EXTRA_HIDDEN, hidden)
                     .putExtra(EXTRA_FADE_IN_MS, fadeInMs),
             )
